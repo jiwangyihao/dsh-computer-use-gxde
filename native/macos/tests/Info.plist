@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>org.gxde.computer-use.owned-sample</string>
+  <key>CFBundleName</key><string>GXDE AX Sample</string>
+  <key>CFBundleExecutable</key><string>Sample</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>LSUIElement</key><true/>
+</dict></plist>

@@ -1,0 +1,22 @@
+{
+  "name": "gxde-dsh-computer-use-windows-x64",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Isolated Windows x64 host for the official in-process DSH Computer Use provider",
+  "type": "module",
+  "os": ["win32"],
+  "cpu": ["x64"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node test/run.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-computer-use": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-experimental-computer-use-cua-driver-native": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-system-prompt": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.1",
+    "@trycua/cua-driver": "0.28.0",
+    "@trycua/cua-driver-win32-x64-msvc": "0.28.0"
+  }
+}

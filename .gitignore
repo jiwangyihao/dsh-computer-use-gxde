@@ -1,0 +1,7 @@
+/build*/
+/native/macos/build/
+node_modules/
+*.tgz
+*.log
+*.user
+.DS_Store
