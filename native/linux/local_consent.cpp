@@ -20,9 +20,12 @@ bool ask(const QString &message, const QString &detail, bool preserveFocus) {
     dialog.setEscapeButton(QMessageBox::No); if (!detail.isEmpty()) dialog.setDetailedText(detail);
     return dialog.exec() == QMessageBox::Yes;
 }
-bool grant(const ComputerWindow &w, LeaseLevel level, int ttl) {
-    return ask(QObject::tr("Allow %1 access for up to %2 seconds?\nApplication: %3\nWindow: %4\nRoute: %5\nControl requires separate confirmation for each input.")
+bool grant(const ComputerWindow &w, LeaseLevel level, int ttl, const QString &stopShortcut) {
+    auto message = QObject::tr("Allow %1 access for up to %2 seconds?\nApplication: %3\nWindow: %4\nRoute: %5\nControl requires separate confirmation for each input.")
         .arg(level == LeaseLevel::Control ? QObject::tr("control") : QObject::tr("read-only"))
-        .arg(ttl / 1000., 0, 'f', 1).arg(displayText(w.application), displayText(w.title), route(w.channel)));
+        .arg(ttl / 1000., 0, 'f', 1).arg(displayText(w.application), displayText(w.title), route(w.channel));
+    if (level == LeaseLevel::Control && !stopShortcut.isEmpty())
+        message += QObject::tr("\nEmergency stop: %1").arg(stopShortcut);
+    return ask(message);
 }
 }

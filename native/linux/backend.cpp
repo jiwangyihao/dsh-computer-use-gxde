@@ -105,10 +105,18 @@ public:
                 if (candidate.id != id) continue;
                 if (candidate.channel == Channel::WaylandPortal && requested == LeaseLevel::Control)
                     return {Code::Unsupported, QStringLiteral("Portal input is not window-bound. Select an AT-SPI window for control.")};
+                // Reserve the exact X11 chord shown by the local prompt. A Wayland
+                // portal request is interactive and still follows local consent.
+                const bool reserve = requested == LeaseLevel::Control && !waylandSession();
+                if (reserve) {
+                    if (auto armed = stop->arm(); !armed) return armed;
+                }
                 if (!consent.grant(candidate, requested, ttlMs)) return denied();
                 if (stop->tripped()) return stopped();
                 if (requested == LeaseLevel::Control) {
-                    if (auto armed = stop->arm(); !armed) return armed;
+                    if (!reserve) {
+                        if (auto armed = stop->arm(); !armed) return armed;
+                    }
                     if (!stop->armed()) return stopped();
                 }
                 selected = channel.get(); window = candidate; level = requested;
