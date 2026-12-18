@@ -1,4 +1,4 @@
-#include <gxde_platform/computer_use.h>
+#include "../emergency_p.h"
 #include <QTest>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -8,6 +8,7 @@
 #include <QScopeGuard>
 #include <QElapsedTimer>
 #include <QGuiApplication>
+#include <xcb/xcb.h>
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
 #include <X11/extensions/XTest.h>
@@ -61,6 +62,83 @@ private Q_SLOTS:
         while(!stop->tripped() && t.elapsed()<200)QThread::msleep(1);
         qInfo("%s to terminal latch: %lld ms",shake?"pointer gesture":"stop chord",static_cast<long long>(t.elapsed()));
         QVERIFY(stop->tripped());QVERIFY(t.elapsed()<200);QVERIFY(!stop->armed());QCOMPARE(stop->arm().code,Code::Stopped);
+    }
+    void shortcutConflicts() {
+        Display *d = XOpenDisplay(nullptr); QVERIFY(d);
+        auto close = qScopeGuard([&]{ XCloseDisplay(d); });
+        auto *peer = xcb_connect(nullptr, nullptr); QVERIFY(!xcb_connection_has_error(peer));
+        auto disconnect = qScopeGuard([&]{ xcb_disconnect(peer); });
+        const auto esc = XKeysymToKeycode(d, XK_Escape);
+        const auto root = DefaultRootWindow(d);
+        const auto grab = [&](unsigned mask) {
+            auto *error = xcb_request_check(peer, xcb_grab_key_checked(peer, false, root, mask, esc,
+                                                                      XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC));
+            const int code = error ? error->error_code : 0;
+            std::free(error);
+            return code;
+        };
+        constexpr unsigned primary = ControlMask | Mod1Mask, backup = primary | ShiftMask;
+        auto stop = createEmergencyStop();
+        QVERIFY(stop->arm());
+        QCOMPARE(detail::x11StopShortcut(*stop), QStringLiteral("Ctrl+Alt+Escape"));
+        QCOMPARE(grab(backup), 0); // No second passive grab when the preferred chord works.
+        detail::releaseIdleMonitor(*stop);
+        xcb_ungrab_key(peer, esc, root, backup);
+        QCOMPARE(grab(primary | LockMask | Mod2Mask), 0);
+        QVERIFY(stop->arm());
+        QCOMPARE(detail::x11StopShortcut(*stop), QStringLiteral("Ctrl+Alt+Shift+Escape"));
+        QCOMPARE(grab(primary), 0); // The previous partial registration was rolled back.
+        QCOMPARE(grab(backup), XCB_ACCESS);
+        for (auto sym : {XK_Control_L, XK_Alt_L, XK_Shift_L, XK_Escape})
+            XTestFakeKeyEvent(d, XKeysymToKeycode(d, sym), True, 0);
+        for (auto sym : {XK_Escape, XK_Shift_L, XK_Alt_L, XK_Control_L})
+            XTestFakeKeyEvent(d, XKeysymToKeycode(d, sym), False, 0);
+        XSync(d, False);
+        QTRY_VERIFY_WITH_TIMEOUT(stop->tripped(), 200);
+        stop.reset();
+        QCOMPARE(grab(backup | Mod2Mask), 0);
+        stop = createEmergencyStop();
+        QCOMPARE(stop->arm().code, Code::Denied);
+        QVERIFY(!stop->armed());
+        QCOMPARE(grab(backup), 0); // Failure also releases the fallback's partial grabs.
+    }
+    void mappingChange_data() {
+        QTest::addColumn<bool>("modifiers");
+        QTest::newRow("keysyms") << false;
+        QTest::newRow("modifiers") << true;
+    }
+    void mappingChange() {
+        QFETCH(bool, modifiers);
+        Display *d = XOpenDisplay(nullptr); QVERIFY(d);
+        auto close = qScopeGuard([&]{ XCloseDisplay(d); });
+        auto stop = createEmergencyStop(); QVERIFY(stop->arm());
+        auto *mods = XGetModifierMapping(d); QVERIFY(mods);
+        auto freeMods = qScopeGuard([&]{ XFreeModifiermap(mods); });
+        QCOMPARE(XSetModifierMapping(d, mods), MappingSuccess);
+        XSync(d, False);
+        QTest::qWait(40);
+        QVERIFY(stop->armed()); // A refresh with identical maps is not a stop.
+        const auto esc = XKeysymToKeycode(d, XK_Escape);
+        int n = 0;
+        auto *keys = XGetKeyboardMapping(d, esc, 1, &n); QVERIFY(keys && n);
+        auto restore = qScopeGuard([&]{
+            if (modifiers) XSetModifierMapping(d, mods);
+            else XChangeKeyboardMapping(d, esc, n, keys, 1);
+            XSync(d, False);
+            XFree(keys);
+        });
+        if (modifiers) {
+            auto *changed = XGetModifierMapping(d); QVERIFY(changed);
+            auto clean = qScopeGuard([&]{ XFreeModifiermap(changed); });
+            changed = XDeleteModifiermapEntry(changed, XKeysymToKeycode(d, XK_Control_L), ControlMapIndex);
+            QCOMPARE(XSetModifierMapping(d, changed), MappingSuccess);
+        } else {
+            KeySym replacement = XK_F12;
+            XChangeKeyboardMapping(d, esc, 1, &replacement, 1);
+        }
+        XSync(d, False);
+        QTRY_VERIFY_WITH_TIMEOUT(stop->tripped(), 200);
+        QCOMPARE(stop->arm().code, Code::Stopped);
     }
     void portalAuthorization_data(){QTest::addColumn<QString>("action");for(auto s:{"Deny","Trigger","Revoke"})QTest::newRow(s)<<QString(s);}
     void portalAuthorization(){QFETCH(QString,action);QProcess child;child.start(QCoreApplication::applicationFilePath(),{"--portal"});QVERIFY(child.waitForReadyRead(3000));

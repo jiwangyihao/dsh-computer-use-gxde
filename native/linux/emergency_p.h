@@ -14,4 +14,5 @@ void watchShortcuts(std::atomic<Latch> &state, const Ready &ready, const OnPhysi
 std::shared_ptr<IEmergencyStop> createHelperStop(int stopFd);
 void retireHelperSession(IEmergencyStop &native);
 void releaseIdleMonitor(IEmergencyStop &native);
+QString x11StopShortcut(const IEmergencyStop &native);
 } // namespace gxde::platform::detail

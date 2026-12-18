@@ -32,9 +32,11 @@ const char *codeName(Code code) {
     }
     return "failed";
 }
-Consent localConsent(const QHash<QString, QString> &labels) {
+Consent localConsent(const QHash<QString, QString> &labels, const IEmergencyStop &stop) {
     return {
-        grant,
+        [&stop](const ComputerWindow &w, LeaseLevel level, int ttl) {
+            return grant(w, level, ttl, detail::x11StopShortcut(stop));
+        },
         [&labels](const ComputerWindow &w, const Input &i) {
             QString action;
             switch (i.kind) {
@@ -62,7 +64,7 @@ qint64 integer(const QJsonObject &p, const char *key) { return p.value(QLatin1St
 class Server {
     std::shared_ptr<IEmergencyStop> stop;
     QHash<QString, QString> labels;
-    std::unique_ptr<IComputerUseBackend> backend = createComputerUseBackend(stop, localConsent(labels));
+    std::unique_ptr<IComputerUseBackend> backend = createComputerUseBackend(stop, localConsent(labels, *stop));
     QPushButton stopButton;
     QFile output;
     QSocketNotifier input{STDIN_FILENO, QSocketNotifier::Read};
@@ -84,9 +86,15 @@ class Server {
             {"expiresAt",active ? QJsonValue(view.expiresAt) : QJsonValue(QJsonValue::Null)}};
         if (state != lastState) {
             lastState = state;
-            if (active) stopButton.setText(view.level == LeaseLevel::Control
-                ? QObject::tr("Control permitted for one window — Stop desktop access")
-                : QObject::tr("Read-only access to one window — Stop desktop access"));
+            if (active) {
+                auto text = view.level == LeaseLevel::Control
+                    ? QObject::tr("Control permitted for one window — Stop desktop access")
+                    : QObject::tr("Read-only access to one window — Stop desktop access");
+                const auto shortcut = detail::x11StopShortcut(*stop);
+                if (view.level == LeaseLevel::Control && !shortcut.isEmpty()) text += QStringLiteral(" (%1)").arg(shortcut);
+                stopButton.setText(text);
+                stopButton.adjustSize();
+            }
             stopButton.setVisible(active);
             send({{"event","safety"},{"value",state}});
         }

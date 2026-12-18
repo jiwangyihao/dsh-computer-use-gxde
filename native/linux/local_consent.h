@@ -7,5 +7,5 @@ namespace gxde::platform::local {
 const char *route(Channel channel);
 QString displayText(QString text);
 bool ask(const QString &message, const QString &detail = {}, bool preserveFocus = false);
-bool grant(const ComputerWindow &window, LeaseLevel level, int ttlMs);
+bool grant(const ComputerWindow &window, LeaseLevel level, int ttlMs, const QString &stopShortcut);
 }

@@ -122,7 +122,10 @@ private Q_SLOTS:
             if (!app.waitForFinished(1500)) { app.kill(); app.waitForFinished(1500); }
         });
         QVERIFY(acknowledged(app,"ready"));
-        auto stop=createEmergencyStop(); auto backend=createComputerUseBackend(stop,{local::grant,{}});
+        auto stop=createEmergencyStop();
+        auto backend=createComputerUseBackend(stop,{[](const ComputerWindow &w, LeaseLevel level, int ttl) {
+            return local::grant(w, level, ttl, {});
+        },{}});
         QList<AccessibleNode> nodes; QString lease;
         auto refused=backend->inspect({},nodes); QCOMPARE(refused.code,Code::Denied); QVERIFY(nodes.isEmpty());
         QList<ComputerWindow> windows;

@@ -103,7 +103,8 @@ For X11, call `gxde_desktop_key({ lease, frameId, key })` with the latest `gxde_
 ## Emergency stop and local reset
 
 - **Stop now:** click **Stop desktop access** during a lease, or run `"$helper" --stop` even if DSH is not running. A trusted host can call `await ctx.gxdeDesktopSafety.requestStop()`. A nonzero exit or rejected promise means the stop was not confirmed on disk.
-- **Linux control:** the stop monitor must be available. On X11 press **Ctrl+Alt+Escape** or shake the pointer rapidly. On Wayland use the shortcut approved through the GlobalShortcuts portal.
+- **X11 control:** press the emergency shortcut shown in the permission dialog and on the stop button, or shake the pointer rapidly. The helper uses **Ctrl+Alt+Escape** unless another application (such as KWin) has reserved it. In that case it uses **Ctrl+Alt+Shift+Escape** without changing your settings. If neither shortcut can be registered, control is refused. Read-only access is still available.
+- **Wayland control:** use the shortcut approved through the GlobalShortcuts portal. Control requires an active stop monitor.
 - **Allow new requests:** close the old session, run `"$helper" --safety` as the same local user and confirm the reset in the window. Start a new provider session and request a new lease. **Reset never restores a grant or restarts a stopped session.** The agent has no grant, confirm or reset tool.
 
 Keep the same state directory for the host and safety commands. If you set `XDG_STATE_HOME`, use an absolute, private local directory that already exists. Linux blocks access if it cannot safely store the stop state.

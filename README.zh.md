@@ -103,7 +103,8 @@ X11 键盘输入用 `gxde_desktop_key({ lease, frameId, key })`，`frameId` 必�
 ## 急停与解除
 
 - **立即停止**：在授权期间点击 **Stop desktop access**，或运行 `"$helper" --stop`，即使 DSH 没有运行也能执行。可信宿主也可以调用 `await ctx.gxdeDesktopSafety.requestStop()`。命令返回非零退出码或 Promise 被拒绝，表示无法确认急停状态已保存。
-- **Linux 控制快捷键**：只有急停监听可用时才能获得控制权限。X11 下按 **Ctrl+Alt+Escape** 或快速来回晃动鼠标；Wayland 下使用通过 GlobalShortcuts 门户授权的快捷键。
+- **X11 控制**：按授权窗口和停止按钮上显示的急停键，或快速来回晃动鼠标。默认使用 **Ctrl+Alt+Escape**；仅当 KWin 等程序已占用该键时，才改用 **Ctrl+Alt+Shift+Escape**，不会更改你的系统设置。两个键都无法注册时拒绝控制，仍可申请只读访问。
+- **Wayland 控制**：使用通过 GlobalShortcuts 门户授权的快捷键。只有急停监听可用时才能获得控制权限。
 - **解除急停**：先关闭旧会话，以同一本机用户运行 `"$helper" --safety`，在弹窗中手动确认。重新启动插件后，需要再次申请窗口权限。**解除急停只允许重新申请，不会恢复旧权限或重启已停止的会话。** 智能体没有授权、代为确认或解除急停的工具。
 
 宿主和安全命令必须使用同一个状态目录。如果设置了 `XDG_STATE_HOME`，请填写已存在的本机私有目录的绝对路径。Linux 无法安全保存急停状态时会阻止访问。
