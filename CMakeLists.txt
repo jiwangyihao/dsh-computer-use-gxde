@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.21)
-project(gxde-computer-use VERSION 1.0.2 LANGUAGES CXX)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/package.json" manifest)
+string(JSON package_version GET "${manifest}" version)
+project(gxde-computer-use VERSION "${package_version}" LANGUAGES CXX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/package.json")
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "This CMake project builds the Linux helper. See native/ for other platform entry points.")
@@ -28,3 +31,7 @@ function(gxde_add_test name target)
         "${GXDE_DBUS_RUN}" "${GXDE_XVFB_RUN}" $<TARGET_FILE:${name}>)
 endfunction()
 add_subdirectory(native/linux)
+
+if(GXDE_DEB_DOCS)
+    include(native/linux/Debian.cmake)
+endif()
