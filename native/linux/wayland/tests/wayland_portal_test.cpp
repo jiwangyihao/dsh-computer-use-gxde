@@ -455,6 +455,28 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(portal_->requests.size(), 0, 500);
     }
 
+    void cancelledChooserClosesUnboundSession()
+    {
+        portal_->heldMethod = QStringLiteral("Start");
+        connect(portal_.get(), &MockPortal::requested, this, [this](const QString &method) {
+            if (method != portal_->heldMethod)
+                return;
+            QTimer::singleShot(10, portal_.get(), [this] {
+                portal_->respond(portal_->lastRequest, 1, {});
+                portal_->revoke(portal_->lastSession);
+            });
+        });
+        auto channel = createWaylandChannel();
+        int lost = 0;
+        channel->onTargetLost = [&lost] { ++lost; };
+        QCOMPARE(channel->bind(picker(), LeaseLevel::Observe, permit()).code, Code::Cancelled);
+        QCOMPARE(lost, 0);
+        QCOMPARE(portal_->remoteOpens, 0);
+        QImage frame(1, 1, QImage::Format_RGBA8888);
+        QCOMPARE(channel->capture(frame, permit()).code, Code::Cancelled);
+        QVERIFY(frame.isNull());
+    }
+
     void administratorDenial()
     {
         portal_->denyMethod = QStringLiteral("Start");
