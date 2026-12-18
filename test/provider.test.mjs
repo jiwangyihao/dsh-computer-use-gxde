@@ -54,6 +54,8 @@ test('real local Qt dialog denies by default; approved observation captures only
     const frame=await session.call('capture',{lease}); const png=Buffer.from(frame.data,'base64')
     const caps=await session.call('capabilities',{lease}); assert.equal(caps.channel,'x11'); assert.equal(caps.level,'observe')
     assert.deepEqual(caps.observations,['capture']); assert.deepEqual(caps.inputs,[])
+    assert.equal(caps.keyChords,undefined)
+    await assert.rejects(session.call('key',{lease,key:'Ctrl+V'}),e=>e.code==='denied')
     assert.equal(png.toString('ascii',1,4),'PNG'); assert.equal(png.readUInt32BE(16),frame.width); assert.equal(frame.width,180)
     await assert.rejects(session.call('clickPoint',{lease,x:5,y:5}),e=>e.code==='denied')
     await assert.rejects(session.call('release',{lease:lease+'-stale'}),e=>e.code==='denied')
@@ -77,6 +79,10 @@ test('actual Cordis registry remains exclusive until desktop tools are disposed'
   const safety=ctx.gxdeDesktopSafety, states=[]
   const off=safety.subscribe(v=>states.push(v.state))
   const list=tools.get('gxde_desktop_list'), exec={agent:{id:'local-a'}}
+  const keys = tools.get('gxde_desktop_key').parameters
+  assert.deepEqual(keys.required, ['lease', 'frameId', 'key'])
+  assert.equal(keys.additionalProperties, false)
+  assert.deepEqual(keys.properties.key.enum.filter(k => k.includes('+')), ['Ctrl+C','Ctrl+V','Alt+Tab'])
   await assert.rejects(list.execute({confirm:true},exec),/Invalid arguments/)
   const result=await list.execute({},exec); assert.ok(Array.isArray(result.windows))
   await assert.rejects(tools.get('gxde_desktop_inspect').execute({lease:'token-from-another-session'},exec),/different agent/)
@@ -84,6 +90,20 @@ test('actual Cordis registry remains exclusive until desktop tools are disposed'
   await assert.rejects(list.execute({},exec),/terminal/)
   await fiber.dispose(); assert.equal(tools.get('gxde_desktop_list'),undefined); assert.equal(ctx.computerUse.providerName,undefined)
   const release=ctx.computerUse.register('replacement'); assert.equal(ctx.computerUse.providerName,'replacement'); await release()
+})
+test('Wayland does not advertise X11 keyboard input even with XWayland DISPLAY', async t => {
+  isolated()
+  const ctx = new Context()
+  const previous = process.env.XDG_SESSION_TYPE
+  process.env.XDG_SESSION_TYPE = 'wayland'
+  t.after(() => { process.env.XDG_SESSION_TYPE = previous })
+  for (const service of [SystemPrompt, Tools, Registry]) {
+    const fiber = await ctx.plugin(service, {})
+    t.after(() => fiber.dispose())
+  }
+  const fiber = await ctx.plugin(plugin, {helperPath:helper}); t.after(() => fiber.dispose())
+  assert.ok(ctx.tools.get('gxde_desktop_capture'))
+  assert.equal(ctx.tools.get('gxde_desktop_key'), undefined)
 })
 test('EOF/stop channel cannot become an input or a reset', async () => {
   isolated(); const session=new NativeSession(helper)

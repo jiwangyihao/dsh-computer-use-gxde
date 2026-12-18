@@ -3,6 +3,7 @@
 #include "local_consent.h"
 #include "local_stop_gate.h"
 #include "safety_window.h"
+#include "x11/keys.h"
 #include <QApplication>
 #include <QBuffer>
 #include <QDialog>
@@ -41,10 +42,16 @@ Consent localConsent(const QHash<QString, QString> &labels) {
             case InputKind::SetText: action = QObject::tr("Replace text in control %1 (%2 characters; expand Details for full text)")
                                                  .arg(labels.value(i.node, displayText(i.node))).arg(i.text.size()); break;
             case InputKind::ClickPoint: action = QObject::tr("Click frame pixel (%1, %2)").arg(i.point.x()).arg(i.point.y()); break;
-            case InputKind::Key: action = QObject::tr("Send key %1").arg(displayText(i.text)); break;
+            case InputKind::Key:
+                if (i.text == "Alt+Tab") action = QObject::tr("Alt+Tab — switch windows once and end this lease. No access to the next window.");
+                else if (i.text == "Ctrl+C") action = QObject::tr("Ctrl+C — copy the selection, replacing the clipboard");
+                else if (i.text == "Ctrl+V") action = QObject::tr("Ctrl+V — paste the current clipboard into this window");
+                else action = QObject::tr("Send key %1").arg(displayText(i.text));
+                break;
             }
             return ask(QObject::tr("Allow this input once?\nApplication: %1\nWindow: %2\nOperation: %3").arg(
-                   displayText(w.application), displayText(w.title), action), i.kind == InputKind::SetText ? displayText(i.text) : QString());
+                   displayText(w.application), displayText(w.title), action), i.kind == InputKind::SetText ? displayText(i.text) : QString(),
+                   w.channel == Channel::X11);
         }
     };
 }
@@ -119,6 +126,12 @@ class Server {
             if (control && channel == Channel::X11) inputs = {"clickPoint", "key"};
             result = {{"channel",route(channel)}, {"level",control ? "control" : "observe"}, {"expiresAt",view.expiresAt},
                       {"observations",QJsonArray{semantic ? "inspect" : "capture"}}, {"inputs",inputs}};
+            if (control && channel == Channel::X11) {
+                QJsonArray chords;
+                for (const auto &key : detail::x11Keys)
+                    if (key.modifier) chords.append(QLatin1String(key.name));
+                result.insert("keyChords", chords);
+            }
             return {};
         }
         if (method == "inspect") {
@@ -145,7 +158,8 @@ class Server {
             const auto x=integer(p,"x"), y=integer(p,"y"); if (x<0 || y<0 || x>65535 || y>65535) return invalid();
             event.kind = InputKind::ClickPoint; event.point={int(x),int(y)};
         } else if (method == "key") {
-            event.kind = InputKind::Key; event.text = p.value("key").toString(); if (event.text.isEmpty() || event.text.size()>20) return invalid();
+            if (p.size() != 2 || !p.value("key").isString()) return invalid();
+            event.kind = InputKind::Key; event.text = p.value("key").toString();
         } else return invalid();
         const auto s = backend->act(lease,event); if (s) result = {{"dispatched",true},{"verified",false}}; return s;
     }

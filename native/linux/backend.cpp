@@ -1,4 +1,5 @@
 #include "backend_p.h"
+#include "x11/keys.h"
 
 #include <QGuiApplication>
 #include <QScopeGuard>
@@ -156,6 +157,9 @@ public:
         if (inCall) return busy();
         if (auto s = check(lease); !s) return s;
         if (level != LeaseLevel::Control || !consent.confirmInput) return denied();
+        const auto *key = input.kind == InputKind::Key ? x11Key(input.text) : nullptr;
+        if (input.kind == InputKind::Key && (window.channel != Channel::X11 || !key))
+            return {Code::Unsupported, QStringLiteral("Expected a supported X11 key or chord")};
         bool observed = false;
         switch (input.kind) {
         case InputKind::ClickElement: case InputKind::SetText:
@@ -170,7 +174,10 @@ public:
         if (!consent.confirmInput(window, input)) return denied();
         if (!allow()) return authority();
         const auto status = selected->act(input, allow);
-        return allow() ? status : authority();
+        const bool permitted = allow();
+        // Even an ambiguous switch must not leave a lease usable on the next window.
+        if (key && key->endsLease) revoked = true;
+        return permitted ? status : authority();
     }
 };
 } // namespace

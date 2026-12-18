@@ -1,4 +1,5 @@
 #include "native_channel.h"
+#include "keys.h"
 
 #include <QGuiApplication>
 #include <QHash>
@@ -13,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <sys/ipc.h>
 #include <sys/shm.h>
 #include <sys/types.h>
@@ -24,7 +26,6 @@
 #include <xcb/shm.h>
 #include <xcb/xtest.h>
 #include <xkbcommon/xkbcommon-x11.h>
-#include <xkbcommon/xkbcommon-keysyms.h>
 #include <unicode/ucnv.h>
 #include <unicode/ucnv_err.h>
 
@@ -400,6 +401,8 @@ public:
         Geometry geometry;
         if (auto status = describe(*it, attributes, geometry); !status)
             return status;
+        if (level == LeaseLevel::Control && !selectEvents(it->window, attributes.eventMask | XCB_EVENT_MASK_FOCUS_CHANGE))
+            return denied("Cannot monitor X11 target focus");
         if (!allow())
             return denied("X11 lease was revoked while binding");
         selected = *it;
@@ -453,6 +456,7 @@ public:
             return denied("X11 observation was revoked during capture");
         observation = image;
         observedGeometry = geometry;
+        observedFocus = permission == LeaseLevel::Control && focused();
         observed = true;
         frame = std::move(image);
         return {};
@@ -465,17 +469,23 @@ public:
             return status;
         if (input.kind != InputKind::ClickPoint && input.kind != InputKind::Key)
             return unsupported("X11 only supports bounded point clicks and restricted named keys");
-        const auto key = input.kind == InputKind::Key ? namedKey(input.text) : XKB_KEY_NoSymbol;
-        if (input.kind == InputKind::Key && key == XKB_KEY_NoSymbol)
+        const auto *key = input.kind == InputKind::Key ? x11Key(input.text) : nullptr;
+        if (input.kind == InputKind::Key && !key)
             return unsupported("The requested X11 key is not in the restricted named-key set");
         if (!observed)
             return denied("An unused selected-window frame is required before X11 input");
         observed = false;
+        if (key && !observedFocus)
+            return denied("The selected X11 window did not own focus at capture");
         if (input.kind == InputKind::ClickPoint && !observation.rect().contains(input.point))
             return {Code::Invalid, QStringLiteral("Click point is outside the selected-window frame")};
         ServerLock server(connection, allow);
         if (!server)
             return denied("Cannot lock the permitted X11 target for input");
+        // A focus-out followed by focus-in while waiting for the grab is still a lost target.
+        drain();
+        if (!allow())
+            return denied("X11 lease revoked before input validation");
         WindowInfo attributes;
         Geometry geometry;
         if (auto status = validate(attributes, geometry); !status)
@@ -491,7 +501,7 @@ public:
                                   : nullptr, &xkb_keymap_unref);
         if (!keymap)
             return unsupported("Cannot inspect the current X11 keyboard layout");
-        if (!idleInput(keymap.get(), device))
+        if (!inputState(keymap.get(), device))
             return denied("Existing X11 modifiers, keys or buttons make input unsafe");
         if (!allow())
             return denied("X11 input permission expired");
@@ -503,8 +513,8 @@ public:
             return denied("X11 input permission expired");
         if (auto status = ungrabbed(input.kind == InputKind::ClickPoint, allow); !status)
             return status;
-        if (input.kind == InputKind::Key)
-            return keyInput(key, keymap.get(), device, allow);
+        if (key)
+            return keyInput(*key, keymap.get(), device, allow);
         return click(input.point + geometry.rectangle.topLeft(), keymap.get(), device, allow);
     }
 
@@ -566,7 +576,9 @@ private:
         atomDialog = atom("_NET_WM_WINDOW_TYPE_DIALOG");
         atomUtility = atom("_NET_WM_WINDOW_TYPE_UTILITY");
         for (const auto root : roots) {
-            if (!selectEvents(root, XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY))
+            // Watch the frame and its ancestors (visible), not every unrelated map/unmap
+            // on the desktop, including our own consent dialog. Recheck stacking at dispatch.
+            if (!selectEvents(root, XCB_EVENT_MASK_STRUCTURE_NOTIFY))
                 return connectionStatus = failed("Cannot subscribe to native X11 geometry events");
             if (randrAvailable && !checked(connection, xcb_randr_select_input_checked(connection, root,
                     XCB_RANDR_NOTIFY_MASK_SCREEN_CHANGE | XCB_RANDR_NOTIFY_MASK_CRTC_CHANGE | XCB_RANDR_NOTIFY_MASK_OUTPUT_CHANGE)))
@@ -598,6 +610,15 @@ private:
             const uint8_t type = event->response_type & ~0x80;
             if (randrAvailable && (type == randrEvent + XCB_RANDR_SCREEN_CHANGE_NOTIFY || type == randrEvent + XCB_RANDR_NOTIFY))
                 observed = false;
+            if (type == XCB_FOCUS_OUT && permission == LeaseLevel::Control) {
+                const auto *focus = reinterpret_cast<const xcb_focus_out_event_t *>(event.get());
+                // Grab validation and focus moving into a child do not change the target.
+                if (focus->event == selected.window && focus->detail != XCB_NOTIFY_DETAIL_INFERIOR
+                    && (focus->mode == XCB_NOTIFY_MODE_NORMAL || focus->mode == XCB_NOTIFY_MODE_WHILE_GRABBED)) {
+                    observed = false;
+                    lost = true;
+                }
+            }
             if (type == XCB_DESTROY_NOTIFY) {
                 const auto *destroy = reinterpret_cast<const xcb_destroy_notify_event_t *>(event.get());
                 targets.remove(destroy->window);
@@ -918,8 +939,22 @@ private:
                 if (sibling.border > std::numeric_limits<int16_t>::max()
                     || !position(stacking[i], geometry.root, -int16_t(sibling.border), -int16_t(sibling.border), origin))
                     return denied("Cannot establish X11 occluder coordinates");
-                if (QRect(origin, QSize(sibling.width + 2 * sibling.border, sibling.height + 2 * sibling.border)).intersects(geometry.rectangle))
+                if (!QRect(origin, QSize(sibling.width + 2 * sibling.border, sibling.height + 2 * sibling.border)).intersects(geometry.rectangle))
+                    continue;
+                // KWin places an InputOnly resize ring around a decorated window. Its
+                // bounding box overlaps the client, but its actual input region need not.
+                if (sibling.windowClass != XCB_WINDOW_CLASS_INPUT_ONLY || !shapeAvailable)
                     return denied("The selected X11 frame is obscured by another window");
+                const auto input = reply(connection, xcb_shape_get_rectangles(connection, stacking[i], XCB_SHAPE_SK_INPUT),
+                                         xcb_shape_get_rectangles_reply);
+                if (!input)
+                    return denied("Cannot establish the X11 input occluder's region");
+                const auto *rects = xcb_shape_get_rectangles_rectangles(input.get());
+                for (int j = 0; j < xcb_shape_get_rectangles_rectangles_length(input.get()); ++j) {
+                    const auto &r = rects[j];
+                    if (QRect(origin.x() + r.x, origin.y() + r.y, r.width, r.height).intersects(geometry.rectangle))
+                        return denied("Another X11 window intercepts input inside the selected frame");
+                }
             }
             current = tree->parent;
         }
@@ -968,57 +1003,66 @@ private:
     {
         return KeyboardState(xkb_x11_state_new_from_device(keymap, connection, device), &xkb_state_unref);
     }
-    bool idleInput(xkb_keymap *keymap, int device)
+    bool inputState(xkb_keymap *keymap, int device, uint8_t held = 0, uint16_t mask = 0,
+                    uint8_t code = 0, xkb_keysym_t symbol = XKB_KEY_NoSymbol)
     {
         const auto keys = reply(connection, xcb_query_keymap(connection), xcb_query_keymap_reply);
-        if (!keys || std::any_of(std::begin(keys->keys), std::end(keys->keys), [](uint8_t value) { return value != 0; }))
+        if (!keys)
             return false;
+        for (size_t i = 0; i < sizeof(keys->keys); ++i)
+            if (keys->keys[i] != (held && i == size_t(held / 8) ? 1 << (held % 8) : 0))
+                return false;
         const auto state = keyboardState(keymap, device);
-        if (!state || xkb_state_serialize_mods(state.get(), XKB_STATE_MODS_EFFECTIVE))
+        if (!state || xkb_state_serialize_mods(state.get(), XKB_STATE_MODS_EFFECTIVE) != mask)
+            return false;
+        if (code && xkb_state_key_get_one_sym(state.get(), code) != symbol)
             return false;
         const auto pointer = reply(connection, xcb_query_pointer(connection, selected.root), xcb_query_pointer_reply);
-        return pointer && pointer->mask == 0;
+        return pointer && pointer->mask == mask;
     }
-    static xkb_keysym_t namedKey(const QString &name)
+    static uint8_t keyCode(xkb_keymap *keymap, xkb_state *state, xkb_keysym_t symbol)
     {
-        struct Named { const char *name; xkb_keysym_t symbol; };
-        static constexpr Named names[] = {
-            {"Return", XKB_KEY_Return}, {"Tab", XKB_KEY_Tab}, {"Escape", XKB_KEY_Escape}, {"Backspace", XKB_KEY_BackSpace},
-            {"Delete", XKB_KEY_Delete}, {"Left", XKB_KEY_Left}, {"Right", XKB_KEY_Right}, {"Up", XKB_KEY_Up}, {"Down", XKB_KEY_Down},
-            {"Home", XKB_KEY_Home}, {"End", XKB_KEY_End}, {"PageUp", XKB_KEY_Page_Up}, {"PageDown", XKB_KEY_Page_Down}, {"Space", XKB_KEY_space}
-        };
-        for (const auto &entry : names)
-            if (name == QLatin1String(entry.name))
-                return entry.symbol;
-        return XKB_KEY_NoSymbol;
+        const auto maximum = std::min<xkb_keycode_t>(xkb_keymap_max_keycode(keymap), 255);
+        for (auto code = xkb_keymap_min_keycode(keymap); code <= maximum; ++code)
+            if (xkb_state_key_get_one_sym(state, code) == symbol)
+                return uint8_t(code);
+        return 0;
     }
-    Status keyInput(xkb_keysym_t symbol, xkb_keymap *keymap, int device, const Permit &allow)
+    bool pressKey(uint8_t code)
     {
-        if (!focused() || !idleInput(keymap, device))
-            return denied("X11 keyboard focus or input state changed");
+        return checked(connection, xcb_test_fake_input_checked(connection, XCB_KEY_PRESS, code,
+                                                               XCB_CURRENT_TIME, XCB_NONE, 0, 0, 0));
+    }
+    Status keyInput(const X11Key &key, xkb_keymap *keymap, int device, const Permit &allow)
+    {
         const auto state = keyboardState(keymap, device);
         if (!state || xkb_state_serialize_mods(state.get(), XKB_STATE_MODS_EFFECTIVE))
             return denied("X11 keyboard modifiers changed");
-        xkb_keycode_t keycode = 0;
-        const auto maximum = std::min<xkb_keycode_t>(xkb_keymap_max_keycode(keymap), 255);
-        for (auto candidate = xkb_keymap_min_keycode(keymap); candidate <= maximum; ++candidate) {
-            if (xkb_state_key_get_one_sym(state.get(), candidate) == symbol) {
-                keycode = candidate;
-                break;
-            }
+        const auto code = keyCode(keymap, state.get(), key.symbol);
+        const auto modifier = key.modifier ? keyCode(keymap, state.get(), key.modifier) : 0;
+        if (!code || (key.modifier && !modifier))
+            return unsupported("The requested X11 key is unavailable in the current layout");
+        if (!focused() || !inputState(keymap, device) || !allow())
+            return denied("X11 focus, keyboard state or permission changed");
+
+        // Arm cleanup before each checked press: a failed round trip may still have delivered it.
+        std::optional<InputRelease> releaseModifier;
+        if (modifier) {
+            releaseModifier.emplace(connection, modifier, true);
+            if (!pressKey(modifier))
+                return failed("XTEST modifier press failed");
+            const auto mask = key.modifier == XKB_KEY_Control_L ? XCB_MOD_MASK_CONTROL : XCB_MOD_MASK_1;
+            if (!allow() || !focused() || !inputState(keymap, device, modifier, mask, code, key.symbol) || !allow())
+                return denied("X11 chord interrupted before the primary key");
         }
-        if (!keycode)
-            return unsupported("The named key is unavailable without modifiers in the current X11 layout");
-        if (!allow())
-            return denied("X11 key permission expired");
-        InputRelease release(connection, uint8_t(keycode), true);
-        const bool pressed = checked(connection, xcb_test_fake_input_checked(connection, XCB_KEY_PRESS, uint8_t(keycode),
-                                     XCB_CURRENT_TIME, XCB_NONE, 0, 0, 0));
+        InputRelease releaseKey(connection, code, true);
+        const bool pressed = pressKey(code);
         const bool permitted = allow();
-        const bool released = release.release();
-        if (!pressed || !released)
-            return failed("XTEST key dispatch failed; a release was attempted");
-        return permitted && allow() ? Status{} : denied("X11 input revoked; the key was released");
+        const bool released = releaseKey.release();
+        const bool restored = !releaseModifier || releaseModifier->release();
+        if (!pressed || !released || !restored)
+            return failed("XTEST key dispatch failed; all releases were attempted");
+        return permitted && allow() ? Status{} : denied("X11 input revoked; keys released");
     }
     Status click(const QPoint &point, xkb_keymap *keymap, int device, const Permit &allow)
     {
@@ -1041,7 +1085,7 @@ private:
             return failed("XTEST bounded pointer motion failed");
         const auto pointer = reply(connection, xcb_query_pointer(connection, selected.window), xcb_query_pointer_reply);
         if (!pointer || !pointer->same_screen || pointer->root != selected.root || QPoint(pointer->root_x, pointer->root_y) != point
-            || !focused() || !idleInput(keymap, device))
+            || !focused() || !inputState(keymap, device))
             return denied("X11 pointer position, focus or held-input state changed");
         if (!allow())
             return denied("X11 click permission expired after pointer motion");
@@ -1075,7 +1119,7 @@ private:
     xcb_atom_t atomCompoundText = XCB_NONE;
     QImage observation;
     Geometry observedGeometry;
-    bool observed = false;
+    bool observed = false, observedFocus = false;
 };
 } // namespace
 

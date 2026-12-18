@@ -8,9 +8,14 @@ QString displayText(QString s) {
     for (auto &ch : s) if (ch.category() == QChar::Other_Control || ch.category() == QChar::Other_Format) ch = QChar::ReplacementCharacter;
     return s;
 }
-bool ask(const QString &message, const QString &detail) {
+bool ask(const QString &message, const QString &detail, bool preserveFocus) {
     QMessageBox dialog(QMessageBox::Question, QObject::tr("GXDE · Local desktop permission"), QString(),
                        QMessageBox::Yes | QMessageBox::No);
+    if (preserveFocus) {
+        // Never take focus from the target or try to restore it after confirmation.
+        dialog.setWindowFlags(dialog.windowFlags() | Qt::WindowDoesNotAcceptFocus | Qt::WindowStaysOnTopHint);
+        dialog.setAttribute(Qt::WA_ShowWithoutActivating);
+    }
     dialog.setTextFormat(Qt::PlainText); dialog.setText(message); dialog.setDefaultButton(QMessageBox::No);
     dialog.setEscapeButton(QMessageBox::No); if (!detail.isEmpty()) dialog.setDetailedText(detail);
     return dialog.exec() == QMessageBox::Yes;

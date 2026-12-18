@@ -20,6 +20,7 @@
 #include <sys/types.h>
 #include <thread>
 #include <unistd.h>
+#include <xcb/shape.h>
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -84,8 +85,10 @@ int fixture(const char *displayName)
                                    {QStringLiteral("x"), event.xbutton.x}, {QStringLiteral("y"), event.xbutton.y}};
                 if (event.type == ButtonPress || event.type == ButtonRelease)
                     record.insert(QStringLiteral("detail"), int(event.xbutton.button));
-                if (event.type == KeyPress || event.type == KeyRelease)
+                if (event.type == KeyPress || event.type == KeyRelease) {
                     record.insert(QStringLiteral("detail"), int(event.xkey.keycode));
+                    record.insert(QStringLiteral("state"), int(event.xkey.state));
+                }
                 events.append(record);
             }
         }
@@ -474,6 +477,96 @@ private slots:
         QVERIFY(inputs(events()).isEmpty());
     }
 
+    void chordDelivery_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<int>("primary");
+        QTest::addColumn<int>("interrupt");
+        QTest::newRow("copy") << QStringLiteral("Ctrl+C") << XK_c << 0;
+        QTest::newRow("paste") << QStringLiteral("Ctrl+V") << XK_v << 0;
+        QTest::newRow("switch") << QStringLiteral("Alt+Tab") << XK_Tab << 0;
+        QTest::newRow("stop-after-ctrl") << QStringLiteral("Ctrl+V") << XK_v << 1;
+        QTest::newRow("stop-after-alt") << QStringLiteral("Alt+Tab") << XK_Tab << 1;
+        QTest::newRow("stop-after-primary") << QStringLiteral("Ctrl+C") << XK_c << 2;
+    }
+
+    void chordDelivery()
+    {
+        QFETCH(QString, name);
+        QFETCH(int, primary);
+        QFETCH(int, interrupt);
+        QImage frame;
+        QVERIFY(channel->capture(frame, allowed));
+        QJsonArray received;
+        const auto collect = [&] {
+            for (const auto &event : inputs(events())) received.append(event);
+        };
+        const auto status = channel->act(key(name), [&] {
+            if (!interrupt) return true;
+            collect();
+            return received.size() < interrupt;
+        });
+        QCOMPARE(status.code, interrupt ? Code::Denied : Code::Ok);
+        collect();
+        const bool alt = primary == XK_Tab;
+        const int modifier = XKeysymToKeycode(display, alt ? XK_Alt_L : XK_Control_L);
+        const int code = XKeysymToKeycode(display, primary);
+        QCOMPARE(received.size(), interrupt == 1 ? 2 : 4);
+        for (int i = 0; i < received.size(); ++i) {
+            const auto event = received[i].toObject();
+            QCOMPARE(Window(event["window"].toInteger()), windows[0]);
+            QCOMPARE(event["type"].toInt(), i < received.size() / 2 ? KeyPress : KeyRelease);
+            QCOMPARE(event["detail"].toInt(), i == 0 || i == received.size() - 1 ? modifier : code);
+            QCOMPARE(event["state"].toInt(), i == 0 ? 0 : alt ? Mod1Mask : ControlMask);
+        }
+        char keys[32]{};
+        XQueryKeymap(display, keys);
+        for (const auto value : keys) QCOMPARE(value, char(0));
+        QCOMPARE(channel->act(key(name), allowed).code, Code::Denied);
+        QVERIFY(inputs(events()).isEmpty());
+    }
+
+    void unmappedModifierNeverSendsBarePrimary()
+    {
+        const auto ctrl = XKeysymToKeycode(display, XK_Control_L);
+        auto *original = XGetModifierMapping(display);
+        auto *changed = XGetModifierMapping(display);
+        const auto restore = qScopeGuard([&] {
+            XSetModifierMapping(display, original);
+            XFreeModifiermap(original);
+            XFreeModifiermap(changed);
+            XSync(display, False);
+        });
+        changed = XDeleteModifiermapEntry(changed, ctrl, ControlMapIndex);
+        QCOMPARE(XSetModifierMapping(display, changed), MappingSuccess);
+        QImage frame;
+        QVERIFY(channel->capture(frame, allowed));
+        QCOMPARE(channel->act(key("Ctrl+V"), allowed).code, Code::Denied);
+        const auto received = inputs(events());
+        QCOMPARE(received.size(), 2);
+        QCOMPARE(received[0].toObject()["detail"].toInt(), ctrl);
+        QCOMPARE(received[0].toObject()["type"].toInt(), KeyPress);
+        QCOMPARE(received[1].toObject()["detail"].toInt(), ctrl);
+        QCOMPARE(received[1].toObject()["type"].toInt(), KeyRelease);
+        char keys[32]{};
+        XQueryKeymap(display, keys);
+        for (const auto value : keys) QCOMPARE(value, char(0));
+    }
+
+    void lostAndRestoredFocusStillRevokes()
+    {
+        QImage frame;
+        QVERIFY(channel->capture(frame, allowed));
+        bool revoked = false;
+        channel->onTargetLost = [&] { revoked = true; };
+        const auto disconnect = qScopeGuard([&] { channel->onTargetLost = {}; });
+        focus(windows[1]);
+        focus(windows[0]);
+        QCOMPARE(channel->act(key("Ctrl+V"), allowed).code, Code::Denied);
+        QVERIFY(revoked);
+        QVERIFY(inputs(events()).isEmpty());
+    }
+
     void wrongFocusAndTargetAreDenied()
     {
         QImage frame;
@@ -525,6 +618,31 @@ private slots:
             QCOMPARE(event.value(QStringLiteral("x")).toInt(), 23);
             QCOMPARE(event.value(QStringLiteral("y")).toInt(), 31);
         }
+    }
+
+    void resizeRingMustNotCoverAnyTargetPixel()
+    {
+        const auto ring = XCreateWindow(display, RootWindow(display, 0), 35, 55, fixtureWidth + 10, fixtureHeight + 10,
+                                        0, 0, InputOnly, CopyFromParent, 0, nullptr);
+        localWindows.append(ring);
+        XMapRaised(display, ring);
+        XSync(display, False);
+        std::unique_ptr<xcb_connection_t, decltype(&xcb_disconnect)> c(xcb_connect(nullptr, nullptr), xcb_disconnect);
+        QVERIFY(!xcb_connection_has_error(c.get()));
+        const auto setRegion = [&](uint16_t width) {
+            const xcb_rectangle_t edges[] = {{0, 0, width, fixtureHeight + 10}, {fixtureWidth + 5, 0, 5, fixtureHeight + 10}};
+            const auto request = xcb_shape_rectangles_checked(c.get(), XCB_SHAPE_SO_SET, XCB_SHAPE_SK_INPUT,
+                XCB_CLIP_ORDERING_UNSORTED, ring, 0, 0, 2, edges);
+            std::unique_ptr<xcb_generic_error_t, decltype(&std::free)> error(xcb_request_check(c.get(), request), std::free);
+            return !error && !xcb_connection_has_error(c.get());
+        };
+        QImage frame;
+        QVERIFY(setRegion(5));
+        QVERIFY(channel->capture(frame, allowed));
+        QVERIFY(setRegion(6));
+        QCOMPARE(channel->act(key("Ctrl+V"), allowed).code, Code::Denied);
+        QVERIFY(inputs(events()).isEmpty());
+        QCOMPARE(channel->capture(frame, allowed).code, Code::Denied);
     }
 
     void changedPixelsGeometryAndOcclusion()
@@ -613,6 +731,8 @@ private slots:
         QImage frame;
         const QStringList rejected{QStringLiteral("a"), QStringLiteral("Ctrl+L"), QStringLiteral("Alt+F4"),
                                    QStringLiteral("Super"), QStringLiteral("F1"), QStringLiteral("Return;sh"),
+                                   QStringLiteral("Ctrl+C;Return"), QStringLiteral("Alt+Tab+Tab"), QStringLiteral("Ctrl+Alt+Escape"),
+                                   QStringLiteral("ctrl+c"), QStringLiteral("Ctrl+V\n"),
                                    QStringLiteral("xdotool key Return"), QString{}};
         for (const auto &name : rejected) {
             QVERIFY(bool(channel->capture(frame, allowed)));
@@ -625,6 +745,11 @@ private slots:
         events();
         QVERIFY(bool(channel->capture(frame, allowed)));
         QCOMPARE(channel->act(key(), allowed).code, Code::Denied);
+        QVERIFY(channel->capture(frame, allowed));
+        QCOMPARE(channel->act(key("Ctrl+C"), allowed).code, Code::Denied);
+        char keys[32]{};
+        XQueryKeymap(display, keys);
+        QVERIFY(keys[heldKey / 8] & (1 << (heldKey % 8)));
         QVERIFY(bool(channel->capture(frame, allowed)));
         QCOMPARE(channel->act(point(), allowed).code, Code::Denied);
         QVERIFY(inputs(events()).isEmpty());
