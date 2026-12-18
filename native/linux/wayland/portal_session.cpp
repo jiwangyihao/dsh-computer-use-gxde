@@ -338,13 +338,12 @@ Status PortalSession::request(const QString &name, QVariantList arguments,
             return status;
         loop.exec();
     }
-    status = continuing();
-    if (!status)
-        return status;
     if (expired)
         return {Code::Cancelled, QStringLiteral("Window-sharing chooser timed out")};
     requests_.remove(expected);
     requests_.remove(actual);
+    // The portal can send Closed immediately after a negative Response. Keep
+    // that request's outcome, but never accept a grant after invalidation.
     const auto response = responses.replies.value(actual);
     if (response.code == 1)
         return {Code::Cancelled, QStringLiteral("Window-sharing chooser was cancelled")};
@@ -352,6 +351,9 @@ Status PortalSession::request(const QString &name, QVariantList arguments,
         return {Code::Denied, QStringLiteral("Portal did not grant window sharing")};
     if (response.code != 0)
         return {Code::Failed, QStringLiteral("Portal returned an invalid response code")};
+    status = continuing();
+    if (!status)
+        return status;
     results = response.values;
     return {};
 }
@@ -434,8 +436,10 @@ Status PortalSession::open(const Permit &allow)
 void PortalSession::sessionClosed(const QVariantMap &, const QDBusMessage &message)
 {
     if (message.service() == owner_ && message.path() == session_) {
+        const bool wasActive = active_;
         invalidate({Code::Stopped, QStringLiteral("Portal revoked the selected window session")});
-        emit revoked();
+        if (wasActive)
+            emit revoked();
     }
 }
 
