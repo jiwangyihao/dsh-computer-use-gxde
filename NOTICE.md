@@ -1,6 +1,8 @@
 # Source and rights
 
-This is a local integration candidate, not a published npm release. The source owner has not supplied a separate redistribution or relicensing grant covering the original provider, helpers, or tests. `private: true` and `license: UNLICENSED` prevent publication by mistake; they do not change upstream rights. Obtain the rights holder's approval and applicable terms before sending a source patch or publishing the package. No contributor identity or copyright assignment is inferred from a dependency license.
+The original provider, native helpers, integration tests and documentation in this repository are available under the [Mozilla Public License 2.0](LICENSE). Third-party dependencies retain their own licenses. The npm manifests are marked `private` to prevent accidental registry publication; this does not restrict use of the source under the MPL.
+
+> This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 ## Provenance
 

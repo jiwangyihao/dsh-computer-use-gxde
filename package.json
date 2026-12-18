@@ -2,7 +2,8 @@
   "name": "gxde-dsh-computer-use",
   "version": "1.0.2",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "MPL-2.0",
+  "repository": "github:jiwangyihao/dsh-computer-use-gxde",
   "description": "Local-consent desktop providers for the DSH Computer Use registry",
   "type": "module",
   "main": "./index.mjs",
@@ -13,7 +14,7 @@
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
-  "files": ["index.mjs", "safety.mjs", "image.mjs", "bridge.mjs", "cordis.patch.yml", "safety.d.ts", "NOTICE.md"],
+  "files": ["index.mjs", "safety.mjs", "image.mjs", "bridge.mjs", "cordis.patch.yml", "safety.d.ts", "NOTICE.md", "README.zh.md"],
   "gxdeComputerUse": { "launchBinding": 1 },
   "dsh": {
     "bundle": {
