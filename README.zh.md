@@ -1,74 +1,72 @@
 [English](README.md) | 简体中文
 
-# GXDE Computer Use：DSH 桌面操作插件
+# GXDE Computer Use：DSH 的 Linux 桌面操作插件
 
-这款插件让本机的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）智能体在 Linux 或 macOS 上查看或操作窗口，**一次只限一个窗口**。是否授权由你决定，每次输入还要单独确认。安装插件或启动辅助程序都不会授予读取窗口内容的权限。
+`gxde-dsh-computer-use` 让本机的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）智能体查看或操作 Linux 窗口，**一次只限一个窗口**。是否授权由你决定，每次输入还要单独确认。安装插件或启动辅助程序都不会授予读取窗口内容的权限。
 
-请用可信的本机宿主，不要通过远程配对启用插件。[DSH Computer Use 注册表](https://www.npmjs.com/package/@deepseek-ai/dsh-computer-use/v/0.2.2-rc.1)在每个 Cordis 实例中只允许注册一个提供方。Windows 示例使用另一套驱动，不提供 GXDE 的授权机制。
+请用可信的本机宿主，不要通过远程配对启用插件。[DSH Computer Use 注册表](https://www.npmjs.com/package/@deepseek-ai/dsh-computer-use/v/0.2.2-rc.1)在每个 Cordis 实例中只允许注册一个提供方。[macOS 与 Windows](#macos-与-windows) 请使用 DSH 官方方案，不安装本 Linux 包。
 
-## 各平台能做什么
+## Linux 通道
 
 下表省略了工具名的 `gxde_desktop_` 前缀。即使是同一个窗口，读取无障碍树和截图也要分别授权。
 
 | 通道 | 查看 | 获准控制后可执行的输入 |
 | --- | --- | --- |
 | Linux AT-SPI（`atspi`） | `inspect` 读取无障碍树 | `click_element` 点击可操作的控件，`set_text` 替换可编辑控件中的文字 |
-| Linux X11（`x11`） | `capture` 截取窗口图像 | `click_point` 单击鼠标左键，`key` 发送有限的导航键；不支持组合键 |
+| Linux X11（`x11`） | `capture` 截取窗口图像 | `click_point` 单击鼠标左键；`key` 发送导航键或 `Ctrl+C`、`Ctrl+V`、`Alt+Tab` |
 | Linux Wayland（`portal`） | 在系统共享对话框中选择一个窗口，用 `capture` 截图 | 不支持输入，ScreenCast 门户只读 |
-| macOS 辅助功能（`ax`） | `inspect` 查看指定进程的窗口 | `click_element` 仅对已启用且有名称的按钮或复选框执行 `AXPress` |
 
-优先使用无障碍通道。在 Wayland 下，AT-SPI 可以独立于屏幕共享提供控制能力。截图需要宿主提供 DSH 附件存储服务，且当前模型能接收图片。GXDE 的 macOS 辅助程序不支持截图、坐标点击、键入或剪贴板操作。
+优先使用无障碍通道。在 Wayland 下，AT-SPI 可以独立于屏幕共享提供控制能力。截图需要宿主提供 DSH 附件存储服务，且当前模型能接收图片。
 
-## 从源码构建
+## 安装到本机 DSH 宿主
 
-在[仓库](https://github.com/jiwangyihao/dsh-computer-use-gxde)根目录操作。需要 npm 和 Node.js 22.22.1 或更高版本；[完整的 DSH CLI](https://www.npmjs.com/package/@deepseek-ai/dsh/v/0.2.2-rc.1) 需要 Node.js 24.9.0 或更高版本。下文的最小运行示例不需要 CLI 或模型账号。
+需要 npm 和 Node.js 22.22.1+（[完整的 DSH CLI](https://www.npmjs.com/package/@deepseek-ai/dsh/v/0.2.2-rc.1) 需要 Node.js 24.9.0+）。宿主需提供 `0.2.2-rc.1` 版的 `@deepseek-ai/dsh-tools` 和 `@deepseek-ai/dsh-system-prompt`。
+
+在 Debian 13 / GXDE amd64 上，从同一版 [Linux Release](https://github.com/jiwangyihao/dsh-computer-use-gxde/releases) 下载以下两个文件并核对 SHA-256。`.deb` 安装原生辅助程序；`.tgz` 包含 JS 插件、桥接程序、Cordis 补丁和安全接口类型，**不包含辅助程序**。把 `host_dir` 设为本机 DSH 项目根目录的绝对路径。在下载目录执行，并保留压缩包供以后按 `file:` 路径重装。
 
 ```sh
-npm ci --ignore-scripts
-prefix="$PWD/build/prefix"
+sudo apt install ./gxde-computer-use_1.1.0_amd64.deb
+helper=/usr/bin/gxde-computer-use
+package_tgz="$PWD/gxde-dsh-computer-use-1.1.0.tgz"
 ```
 
-按平台选择一种辅助程序。后续命令请在同一个终端里执行，以便沿用 `prefix` 和 `helper` 变量。
-
-### Linux
-
-构建需要 CMake 3.21+、支持 C++17 的编译器、pkg-config 以及以下开发库：
-
-- Qt 6.8+（Core、Gui、Widgets、DBus）和 PipeWire 0.3.65+（`libpipewire-0.3`）。
-- `xcb`、`xcb-shm`、`xcb-xtest`、`xcb-randr`、`xcb-res`、`xcb-shape`、`xkbcommon`、`xkbcommon-x11` 和 `icu-uc`。
+若[从源码构建](#在-linux-上构建与验证)，改用构建步骤生成的 `helper` 和 `package_tgz`。在同一终端继续执行：
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix"
-cmake --build build --parallel 4 --target gxde-computer-use
-cmake --install build
-helper="$prefix/bin/gxde-computer-use"
+(
+  set -e
+  cd "${host_dir:?}"
+  npm install --ignore-scripts --save-exact "$package_tgz" \
+    @deepseek-ai/cordis@4.1.0 @deepseek-ai/dsh-computer-use@0.2.2-rc.1
+  bridge=node_modules/gxde-dsh-computer-use/bridge.mjs
+  node "$bridge" --list
+  node "$bridge" --select gxde-dsh-computer-use "$helper"
+)
 ```
 
-构建时不必登录桌面。运行时，AT-SPI 需要无障碍总线，Wayland 截图需要支持窗口共享的 ScreenCast 门户和 PipeWire。安装的“GXDE 桌面控制急停”菜单项会从桌面会话的 `PATH` 查找 `gxde-computer-use`，插件本身则只接受可执行文件的绝对路径。
+宿主和插件必须共用上面两个依赖的**同一份安装**，仅版本相同还不够。`--list` 只检查包信息和依赖解析结果，不加载驱动。`installedUnverified` 表示已安装，尚未验证能否运行。`--select` 只打印 JSON，不会改写配置或启动 DSH。
 
-### macOS
+以下启用方式**三选一**：
 
-需要 macOS 14+ 和 Xcode 命令行工具（Clang、AppKit、ApplicationServices）。请用可信的本机启动器打开目标应用，将它的进程号赋给 `target_pid`。在已解锁的会话中运行，并为辅助程序本身授予“辅助功能”权限。
+- **启动补丁**：参考[宿主安装示例](https://github.com/jiwangyihao/dsh-computer-use-gxde/blob/main/test/installed-host.mjs)，将 JSON 数组作为补丁参数传给本机宿主的 `boot`，加载注册表和插件。`verifyBackend: true` 会先检查协议 v1 并查询实际可用的通道，再提供工具。
+- **宿主已有注册表**：用 `import * as provider from 'gxde-dsh-computer-use'` 导入插件，将辅助程序的绝对路径赋给 `helperPath`，调用 `const mount = await ctx.plugin(provider, { helperPath, verifyBackend: true })`。用完后调用 `await mount.dispose()`。
+- **DSH 扩展包**：手动选择 `gxde-dsh-computer-use`。[扩展包补丁](cordis.patch.yml)默认使用 `/usr/bin/gxde-computer-use`。若装在其他目录，请覆盖 `gxde-computer-use-linux` 的 `config.helperPath`。默认在首次调用时启动辅助程序，设为 `verifyBackend: true` 可提前检查。
 
-```sh
-make -C native/macos install PREFIX="$prefix"
-helper="$prefix/bin/gxde-computer-use-macos"
-export GXDE_CUA_MACOS_PID="${target_pid:?}"
-```
+如果宿主提供了 `launchEnvironment.gxdeComputerUse`，这份冻结的版本 1 配置必须明确启用辅助程序，并与可执行文件的真实路径和 SHA-256 一致。插件配置不能覆盖宿主的选择。
 
-PID 只限定可以列出哪个进程的窗口，不代表授权。启动宿主时要让它继承 `GXDE_CUA_MACOS_PID`。官方的 `@deepseek-ai/dsh-cua-bundle@0.2.2-rc.1` 和配套的 `@deepseek-ai/dsh-experimental-cua-macos@0.2.2-rc.1` 适配器使用独立签名的应用，需要单独授予“辅助功能”和“屏幕录制”权限。不要与 GXDE 同时加载这个扩展包。
+### 检查已安装的插件，不申请窗口权限
 
-## 最小运行示例：检查后端，不申请窗口权限
-
-在本机桌面会话中，从仓库根目录运行以下命令。示例启动 Cordis，检查辅助程序的协议和窗口发现功能，然后卸载插件。它不会打印窗口标题、申请授权或发送输入。
+在本机桌面会话中运行。示例启动 Cordis，检查辅助程序的协议和窗口发现功能，然后卸载插件。它不会打印窗口标题、申请授权、发送输入或请求模型。
 
 ```sh
+(
+cd "${host_dir:?}" || exit 1
 node --input-type=module - "$helper" <<'JS'
 import { Context } from '@deepseek-ai/cordis'
 import Registry from '@deepseek-ai/dsh-computer-use'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
-import * as provider from './index.mjs'
+import * as provider from 'gxde-dsh-computer-use'
 
 const ctx = new Context()
 try {
@@ -84,36 +82,10 @@ try {
   await ctx.fiber.dispose()
 }
 JS
-```
-
-预期输出为 `gxde-computer-use-linux idle` 或 `gxde-computer-use-macos idle`。如果失败，请检查安装路径、桌面会话、系统权限和急停状态。`idle` 表示当前没有生效的窗口授权。
-
-## 安装到已有的 DSH 宿主
-
-插件和辅助程序分开安装。npm 包标记为 `private`，以免误发到注册表。`npm pack` 在本地生成压缩包，包含插件、桥接程序、安全接口类型和 Cordis 补丁，**不含原生可执行文件**。请保留已安装的辅助程序。将 `host_dir` 设为本机 DSH 宿主项目的根目录，然后在插件仓库根目录执行：
-
-```sh
-package_tgz="$PWD/$(npm pack --silent)"
-(
-  set -e
-  cd "${host_dir:?}"
-  npm install --ignore-scripts --save-exact "$package_tgz" \
-    @deepseek-ai/cordis@4.1.0 @deepseek-ai/dsh-computer-use@0.2.2-rc.1
-  bridge=node_modules/gxde-dsh-computer-use/bridge.mjs
-  node "$bridge" --list
-  node "$bridge" --select gxde-dsh-computer-use "$helper"
 )
 ```
 
-宿主和插件必须共用上面两个依赖的**同一份安装**，仅版本相同还不够。宿主还要提供 `0.2.2-rc.1` 版的 `@deepseek-ai/dsh-tools` 和 `@deepseek-ai/dsh-system-prompt`。`--list` 只检查包信息和依赖解析结果，不加载驱动。`installedUnverified` 表示已安装，尚未验证能否运行。
-
-以下启用方式**三选一**：
-
-- **启动补丁**：`--select` 打印一个 JSON 补丁数组。参考[宿主安装示例](https://github.com/jiwangyihao/dsh-computer-use-gxde/blob/main/test/installed-host.mjs)，将其作为补丁参数传给本机宿主的 `boot`，即可加载注册表和插件。命令本身不会启动 DSH 或改写配置。启动时，`verifyBackend: true` 会先检查协议 v1 并查询实际可用的通道，再提供工具。
-- **宿主已有注册表**：从 `gxde-dsh-computer-use` 导入 `* as provider`，将辅助程序的绝对路径赋给 `helperPath`，调用 `const mount = await ctx.plugin(provider, { helperPath, verifyBackend: true })`。用完后调用 `await mount.dispose()`。
-- **DSH 扩展包**：手动选择 `gxde-dsh-computer-use`。[扩展包补丁](cordis.patch.yml)在 Linux 上默认使用 `/usr/bin/gxde-computer-use`，在 macOS 上使用 `/usr/local/bin/gxde-computer-use-macos`。若装在其他目录，请覆盖 `gxde-computer-use-linux` 或 `gxde-computer-use-macos` 的 `config.helperPath`。Linux 默认在首次调用时启动辅助程序，设为 `verifyBackend: true` 可提前检查；macOS 总是在启动时检查。
-
-如果宿主提供了 `launchEnvironment.gxdeComputerUse`，这份冻结的版本 1 配置必须明确启用辅助程序，并与可执行文件的真实路径和 SHA-256 一致。插件配置不能覆盖宿主的选择。
+预期输出为 `gxde-computer-use-linux idle`。如果失败，请检查安装路径、桌面会话、系统权限和急停状态。`idle` 表示当前没有生效的窗口授权。
 
 ## 申请、使用和释放窗口权限
 
@@ -126,6 +98,8 @@ package_tgz="$PWD/$(npm pack --silent)"
 
 获得 `control` 权限后，**每次输入前**都要重新查看窗口。操作无障碍控件时，将节点的 `id` 作为 `node`。X11 输入需要最新的 `frameId`，点击坐标以返回图像的左上角为原点，单位为像素。每次输入都要由本机用户单独确认。`dispatched: true` 只表示操作已发出，结果需要再次观察。遇到拒绝、取消或急停，不要重试或换通道继续操作。
 
+X11 键盘输入用 `gxde_desktop_key({ lease, frameId, key })`，`frameId` 必须来自最近一次 `gxde_desktop_capture`。组合键只接受精确字符串 `Ctrl+C`（复制）、`Ctrl+V`（粘贴）和 `Alt+Tab`（切换窗口）。本机逐次确认前请核对选区或剪贴板内容。切窗后原授权失效，不会转移给新窗口；请重新列出窗口并申请授权。不能任意拼接按键。
+
 ## 急停与解除
 
 - **立即停止**：在授权期间点击 **Stop desktop access**，或运行 `"$helper" --stop`，即使 DSH 没有运行也能执行。可信宿主也可以调用 `await ctx.gxdeDesktopSafety.requestStop()`。命令返回非零退出码或 Promise 被拒绝，表示无法确认急停状态已保存。
@@ -134,11 +108,34 @@ package_tgz="$PWD/$(npm pack --silent)"
 
 宿主和安全命令必须使用同一个状态目录。如果设置了 `XDG_STATE_HOME`，请填写已存在的本机私有目录的绝对路径。Linux 无法安全保存急停状态时会阻止访问。
 
-## 针对性验证
+如需卸载，先停用插件，在宿主项目中运行 `npm uninstall gxde-dsh-computer-use`。若通过 apt 安装了辅助程序，用 `sudo apt remove gxde-computer-use` 移除。
 
-### Linux：隔离窗口
+## 在 Linux 上构建与验证
 
-完成 Linux 构建后，`npm test` 会使用构建目录中的辅助程序、Xvfb 和独立的 D-Bus 会话。请先安装 `xvfb-run`、`xauth`、`xmessage`、`xdotool` 和 `dbus-run-session`。
+在[仓库](https://github.com/jiwangyihao/dsh-computer-use-gxde)根目录操作。构建需要 CMake 3.21+、支持 C++17 的编译器、pkg-config 以及以下开发库：
+
+- Qt 6.8+（Core、Gui、Widgets、DBus）和 PipeWire 0.3.65+（`libpipewire-0.3`）。
+- `xcb`、`xcb-shm`、`xcb-xtest`、`xcb-randr`、`xcb-res`、`xcb-shape`、`xkbcommon`、`xkbcommon-x11` 和 `icu-uc`。
+
+```sh
+npm ci --ignore-scripts
+prefix="$PWD/build/prefix"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix"
+cmake --build build --parallel 4 --target gxde-computer-use
+cmake --install build
+helper="$prefix/bin/gxde-computer-use"
+package_tgz="$PWD/$(npm pack --ignore-scripts --silent)"
+npm run test:pack
+npm publish --dry-run --offline
+```
+
+`test:pack` 检查实际包内容，并用 `npm ci` 填充的缓存，在独立消费者项目中离线安装和加载。受管宿主使用同一个包：`files` 只声明六个运行文件，其中 `./safety` 的类型位于 `dist/safety.d.ts`。npm 还会自动收录清单、两版 README、许可证及归属说明。试发布不会上传文件。从源码目录正式发布时，`prepublishOnly` 要求 `GXDE_PUBLISH_VERSION` 与当前包版本完全一致。这只用于防误操作，不是权限控制。
+
+构建时不必登录桌面。运行时，AT-SPI 需要无障碍总线，Wayland 截图需要支持窗口共享的 ScreenCast 门户和 PipeWire。安装的“GXDE 桌面控制急停”菜单项会从桌面会话的 `PATH` 查找 `gxde-computer-use`，插件本身则只接受可执行文件的绝对路径。
+
+### 隔离窗口验证
+
+`npm test` 会使用构建目录中的辅助程序、Xvfb 和独立的 D-Bus 会话。请先安装 `xvfb-run`、`xauth`、`xmessage`、`xdotool` 和 `dbus-run-session`。
 
 ```sh
 npm test
@@ -162,19 +159,27 @@ npm run test:installed -- "$package_tgz" "$helper" \
 
 `test:installed` 使用 `npm ci` 填充的缓存离线安装，在独立的 PID 和网络命名空间中验证 DSH 配置加载、原生工具执行器和附件存储，不请求模型。测试自动操作自建窗口的确认对话框，不能代替真人授权或实测物理急停延迟。
 
-### macOS：AppKit 示例
+## macOS 与 Windows
 
-在仓库根目录用 `npm ci` 安装依赖后，在已解锁且具备辅助功能权限的桌面中运行以下命令。若要改测已安装的插件和配套 DSH 服务，请将 `DSH_TEST_HOST` 设为宿主项目的绝对路径。
+这两个平台上**不要安装 Linux 压缩包**。请在配套的官方 DSH 宿主中使用官方驱动及其权限机制。它们不提供 GXDE 窗口授权或急停。
+
+### macOS
 
 ```sh
-make -C native/macos check
+npm install --include=optional --save-exact @deepseek-ai/dsh-cua-bundle@0.2.2-rc.1
 ```
 
-[示例测试](https://github.com/jiwangyihao/dsh-computer-use-gxde/blob/main/native/macos/tests/real.mjs)用正式辅助程序验证窗口发现和未授权访问被拒绝。另一个仅供测试的程序只能批准访问自己启动的示例应用，以及两次预期的复选框操作，不随正式程序安装。
+在 macOS 14+ 的 DSH 中选择官方扩展包。DSH Desktop 的入口是 **Plugins → Add plugin → `@deepseek-ai/dsh-cua-bundle` → Install → Enable now**。扩展包包含注册表、`@deepseek-ai/dsh-experimental-cua-macos` 适配器（PTC）和 `@deepseek-ai/dsh-cua` 界面。在解锁的会话中使用签名应用，并在本机授予辅助功能、屏幕录制和 DSH 应用权限。
 
-### Windows x64：官方驱动示例
+### Windows
 
-[Windows 项目](https://github.com/jiwangyihao/dsh-computer-use-gxde/tree/main/native/windows)独立使用 `@deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.2.2-rc.1`，以及 `0.28.0` 版的 `@trycua/cua-driver` 和 `@trycua/cua-driver-win32-x64-msvc`。需要已解锁的 Windows x64 会话和可从 `PATH` 找到的 x64 MinGW `g++.exe`。项目声明支持 Node.js 22+，但锁定的 `undici` 依赖要求至少 22.19.0。
+```powershell
+npm install --include=optional --save-exact @deepseek-ai/dsh-computer-use@0.2.2-rc.1 @deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.2.2-rc.1
+```
+
+在解锁的交互会话中，由提供工具和系统提示服务的宿主先加载注册表，再以 `{}` 配置加载官方 `cua-driver-native` 适配器。请保留 `@trycua/cua-driver` 0.28.0 与对应架构的可选原生 SDK。Linux 的 `--select` 命令不能启用这两个外部驱动。
+
+仓库另有独立的 [Windows x64 示例](https://github.com/jiwangyihao/dsh-computer-use-gxde/tree/main/native/windows)。需要 Node.js 22.19.0+ 和可从 `PATH` 找到的 x64 MinGW `g++.exe`。在仓库根目录执行：
 
 ```powershell
 cd native/windows
@@ -182,8 +187,8 @@ npm ci --ignore-scripts --include=optional --no-audit --no-fund
 npm test
 ```
 
-[读写示例](https://github.com/jiwangyihao/dsh-computer-use-gxde/blob/main/native/windows/test/round-trip.mjs)在自己创建的非活动桌面上通过 UI Automation 读取、修改并恢复 EDIT 控件的值，每次修改使用新的元素凭据。它不截图，不接受外部目标，结束后释放工具和桌面。`cua-driver-native` 无法执行 GXDE 的窗口授权、应用限制或急停规则。桥接程序不会通过 `--select` 启用外部驱动。
+[读写示例](https://github.com/jiwangyihao/dsh-computer-use-gxde/blob/main/native/windows/test/round-trip.mjs)在自己创建的非活动桌面上通过 UI Automation 读取、修改并恢复 EDIT 控件的值，每次修改使用新的元素凭据。它不截图，不接受外部目标，结束后释放工具和桌面。
 
 ## 许可证
 
-本项目采用 [MPL-2.0](LICENSE)。源码归属及第三方许可证见 [NOTICE.md](NOTICE.md)。
+本项目采用 [MPL-2.0](LICENSE)。源码归属及第三方许可证见 [LICENSE.NOTICE.md](LICENSE.NOTICE.md)。
