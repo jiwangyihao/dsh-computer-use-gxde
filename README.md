@@ -1,65 +1,180 @@
+English | [简体中文](README.zh.md)
+
 # GXDE Computer Use for DSH
 
-A standalone, opt-in [DSH Computer Use](https://www.npmjs.com/package/@deepseek-ai/dsh-computer-use/v/0.2.2-rc.1) provider. No fork of the host, model account, browser backend or remote control service is required. See [NOTICE.md](NOTICE.md) before sharing or publishing.
+This plugin lets a local [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) agent inspect or control **one window at a time** on Linux or macOS. You choose whether to grant access and confirm each input separately. Installing the plugin or starting the helper grants no access to window contents.
 
-The official registry reserves **one provider per Cordis instance**, not one per machine. Mount it once. Do not stack the GXDE bundle, a generated overlay, or a second CUA provider. A successful installation, registration or handshake grants no window access.
+Use a trusted local host, not a remote pairing. The [DSH Computer Use registry](https://www.npmjs.com/package/@deepseek-ai/dsh-computer-use/v/0.2.2-rc.1) accepts **one provider per Cordis instance**. The Windows example uses a different provider and does not implement GXDE permissions.
 
-## Build and install on Linux
+## What each platform supports
 
-Use Node 22.22.1+ for the provider (Node 24.9+ for the full DSH CLI) and npm; CMake 3.21+, C++17, pkg-config, Qt 6.8+ Core/Gui/Widgets/DBus, XCB (shm, xtest, randr, res, shape), xkbcommon and xkbcommon-x11, ICU `icu-uc`, and PipeWire 0.3.65+ development packages. AT-SPI uses the accessibility bus. Wayland capture needs a working screen-cast portal and PipeWire. No login desktop is needed for the build.
+Tool names below omit the `gxde_desktop_` prefix. A window's accessibility tree and its image require separate grants.
+
+| Channel | Observation | Input with a control grant |
+| --- | --- | --- |
+| Linux AT-SPI (`atspi`) | `inspect` the accessibility tree | `click_element` on an actionable node, `set_text` to replace editable text |
+| Linux X11 (`x11`) | `capture` the window | `click_point` for a left click, `key` for a limited set of navigation keys; no chords |
+| Linux Wayland (`portal`) | `capture` one window chosen in the system sharing dialog | None. The ScreenCast portal is read-only. |
+| macOS Accessibility (`ax`) | `inspect` a window of the selected process | `click_element` for `AXPress` on an enabled, named button or checkbox only |
+
+Prefer accessibility when available. On Wayland, AT-SPI can still provide control independently of screen sharing. Screenshots require the host's DSH attachment store and a model route that accepts images. The GXDE macOS helper has no screenshot, coordinate, typing or clipboard tools.
+
+## Build from source
+
+Start in the [repository](https://github.com/jiwangyihao/dsh-computer-use-gxde) root with npm and Node.js 22.22.1 or later. The [full DSH CLI](https://www.npmjs.com/package/@deepseek-ai/dsh/v/0.2.2-rc.1) requires Node.js 24.9.0 or later. The check below needs neither the CLI nor a model account.
 
 ```sh
 npm ci --ignore-scripts
 prefix="$PWD/build/prefix"
+```
+
+Choose one helper. Keep using the same shell so `prefix` and `helper` remain set.
+
+### Linux
+
+Building needs CMake 3.21+, a C++17 compiler, pkg-config and these development libraries:
+
+- Qt 6.8+ (Core, Gui, Widgets, DBus) and PipeWire 0.3.65+ (`libpipewire-0.3`).
+- `xcb`, `xcb-shm`, `xcb-xtest`, `xcb-randr`, `xcb-res`, `xcb-shape`, `xkbcommon`, `xkbcommon-x11` and `icu-uc`.
+
+```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix"
 cmake --build build --parallel 4 --target gxde-computer-use
 cmake --install build
-npm pack
+helper="$prefix/bin/gxde-computer-use"
 ```
 
-The prefix contains the native executable and the Linux safety launcher. The npm tarball contains the provider, bridge, safety types and Cordis overlay, **not** a native binary. For a private installation use an absolute helper path. The desktop entry looks for `gxde-computer-use` on the desktop's PATH; the plugin itself never searches PATH.
+You can build without a desktop session. At runtime AT-SPI needs the accessibility bus, and Wayland capture needs a ScreenCast portal with window sharing and PipeWire. The installed safety launcher looks up `gxde-computer-use` on the desktop's `PATH`. The plugin always requires an absolute executable path.
 
-## Connect to an existing DSH host
+### macOS
 
-Install the tarball in the trusted local host project, alongside its public peers. Use a single installation of `@deepseek-ai/cordis@4.1.0` and `@deepseek-ai/dsh-computer-use@0.2.2-rc.1` shared with the host. The host supplies `@deepseek-ai/dsh-tools` and `@deepseek-ai/dsh-system-prompt` of that DSH release. Images also require its attachment service and an image-capable model route. Do not activate this package from a remote pairing.
+Use macOS 14+ and the Xcode command line tools (Clang, AppKit, ApplicationServices). Set `target_pid` to the PID of an application started by your trusted local launcher. Run the helper in an unlocked session with its own Accessibility permission.
 
 ```sh
-# In the local host project, with package_tgz and helper set to absolute paths:
-npm install --ignore-scripts "$package_tgz" @deepseek-ai/cordis@4.1.0 @deepseek-ai/dsh-computer-use@0.2.2-rc.1
-node node_modules/gxde-dsh-computer-use/bridge.mjs --list
-node node_modules/gxde-dsh-computer-use/bridge.mjs --select gxde-dsh-computer-use "$helper"
+make -C native/macos install PREFIX="$prefix"
+helper="$prefix/bin/gxde-computer-use-macos"
+export GXDE_CUA_MACOS_PID="${target_pid:?}"
 ```
 
-`--list` resolves package entries and peer identities without importing drivers. `installedUnverified` means installed, not running. `--select` prints a Cordis patch array to supply at local launch instead of the bundle. No profile file is changed. The guarded path checks protocol v1 and queries the native window channels before publishing tools. Missing or stopped helpers fail closed. For a host already running the registry and tool services, use the plugin directly:
+The PID limits discovery; it does not grant access. The host must inherit `GXDE_CUA_MACOS_PID`. The official `@deepseek-ai/dsh-cua-bundle@0.2.2-rc.1` and its `@deepseek-ai/dsh-experimental-cua-macos@0.2.2-rc.1` adapter use a separate signed app with its own Accessibility and Screen Recording permissions. Do not load that bundle alongside GXDE.
 
-```js
-import * as provider from 'gxde-dsh-computer-use'
+## Check the helper without requesting access
 
-const mount = await ctx.plugin(provider, { helperPath, verifyBackend: true })
+Run this from the checkout in a local desktop session. It starts Cordis, checks the helper's protocol and window discovery, then unloads the plugin. It does not print window titles, request permission or send input.
+
+```sh
+node --input-type=module - "$helper" <<'JS'
+import { Context } from '@deepseek-ai/cordis'
+import Registry from '@deepseek-ai/dsh-computer-use'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import Tools from '@deepseek-ai/dsh-tools'
+import * as provider from './index.mjs'
+
+const ctx = new Context()
 try {
-  if (ctx.computerUse.providerName !== provider.name) throw Error('Provider not active')
-  // The host's normal DSH tool executor owns calls and Agent identity.
-  console.log(ctx.gxdeDesktopSafety.snapshot().state)
+  await ctx.plugin(SystemPrompt, {})
+  await ctx.plugin(Tools, {})
+  await ctx.plugin(Registry)
+  await ctx.plugin(provider, { helperPath: process.argv[2], verifyBackend: true })
+  if (ctx.computerUse.providerName !== provider.name || !ctx.tools.get('gxde_desktop_list')) {
+    throw Error('Desktop provider unavailable')
+  }
+  console.log(provider.name, ctx.gxdeDesktopSafety.snapshot().state)
 } finally {
-  await mount.dispose()
+  await ctx.fiber.dispose()
 }
+JS
 ```
 
-Alternatively, select the package once as a DSH bundle. It is not listed by default. Its Linux row uses `/usr/bin/gxde-computer-use` and starts the helper lazily; override `config.helperPath` and set `verifyBackend: true` on `gxde-computer-use-linux` for a verified custom prefix. The macOS row is `gxde-computer-use-macos`. An installation-owned, frozen `launchEnvironment.gxdeComputerUse` selection, when present, must enable the same real path and SHA-256. No plugin setting overrides this admission check.
+Expect `gxde-computer-use-linux idle` or `gxde-computer-use-macos idle`. If the check fails, check the installed path, local session, platform permissions and stop state. `idle` means no lease is active.
 
-## What a session can do
+## Install in an existing DSH host
 
-1. `gxde_desktop_list` enumerates candidate windows. `gxde_desktop_acquire` takes `windowId`, `level` (`observe` or `control`) and `ttlMs` (1–300000). A local user decides; control also requires a working stop monitor.
-2. Pass the returned `lease` to `gxde_desktop_capabilities`. Inspect only the granted window. AT-SPI supports `inspect`, `click_element` and `set_text`. X11 supports `capture`, `click_point` and a limited set of navigation keys. A Wayland portal grant is observation-only. Actions require a fresh node or frame, a control lease and separate confirmation. A dispatch is not proof of the application's outcome. Do not retry after refusal, cancellation or stop.
-3. `gxde_desktop_release` revokes the current lease. Expiry, a lost target, Agent disposal or plugin unload also invalidate access. A resumed Agent cannot inherit another instance's token. Unload waits for native shutdown, pending image work and any issued emergency stop before releasing the slot.
+The plugin and helper are separate. The npm package is marked `private` to prevent registry publication. `npm pack` creates a local tarball with the provider, bridge, safety types and Cordis patch, **not the native executable**. Keep the installed helper in place. Set `host_dir` to the root of your local DSH project, then run from this checkout:
 
-On Linux use the local stop button, Ctrl+Alt+Escape on X11, or the shortcut approved by the Wayland portal. A trusted host can call `await ctx.gxdeDesktopSafety.requestStop()`. The installed helper also supports `--stop` without a running host. Persistence failure is an error. Only a person in the local `--safety` window can allow fresh requests again; a stopped instance stays terminal. No model-visible grant, reset or confirmation tool exists.
+```sh
+package_tgz="$PWD/$(npm pack --silent)"
+(
+  set -e
+  cd "${host_dir:?}"
+  npm install --ignore-scripts --save-exact "$package_tgz" \
+    @deepseek-ai/cordis@4.1.0 @deepseek-ai/dsh-computer-use@0.2.2-rc.1
+  bridge=node_modules/gxde-dsh-computer-use/bridge.mjs
+  node "$bridge" --list
+  node "$bridge" --select gxde-dsh-computer-use "$helper"
+)
+```
 
-## Other local platforms
+The host and plugin must resolve the **same copies** of both peers, not just matching versions. The host supplies `@deepseek-ai/dsh-tools` and `@deepseek-ai/dsh-system-prompt` at `0.2.2-rc.1`. `--list` checks package metadata and peer resolution without importing drivers. `installedUnverified` does not mean running.
 
-### Windows x64: official native driver
+Choose **one** activation method:
 
-`native/windows` is a separate, pinned consumer of the official `@deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.2.2-rc.1`, **not** a Linux helper port. In an interactive Windows x64 session use Node 22+ and an x64 MinGW `g++.exe` on PATH:
+- **Launch patch:** `--select` prints a JSON patch array. Pass it to the local host as the patches argument to `boot`, as in [the installed-host example](https://github.com/jiwangyihao/dsh-computer-use-gxde/blob/main/test/installed-host.mjs). It inserts the registry and provider. The command itself neither starts DSH nor edits a profile. At startup `verifyBackend: true` checks protocol v1 and queries a live channel before exposing tools.
+- **Existing registry:** import `* as provider` from `gxde-dsh-computer-use` and use `const mount = await ctx.plugin(provider, { helperPath, verifyBackend: true })` with the absolute helper path. Call `await mount.dispose()` when finished.
+- **DSH bundle:** explicitly select `gxde-dsh-computer-use`. The [bundle patch](cordis.patch.yml) defaults to `/usr/bin/gxde-computer-use` on Linux and `/usr/local/bin/gxde-computer-use-macos` on macOS. For a custom prefix, override `config.helperPath` on `gxde-computer-use-linux` or `gxde-computer-use-macos`. Linux starts lazily unless you set `verifyBackend: true`; macOS always checks at startup.
+
+If the host supplies `launchEnvironment.gxdeComputerUse`, its frozen version 1 selection must enable the helper and match its resolved path and SHA-256. Plugin settings cannot override it.
+
+## Request, use and release access
+
+Use the host's DSH tool executor and the same active agent throughout. Start with a read-only request:
+
+1. Call `gxde_desktop_list` with `{}`. Pick an entry from `windows`. For `portal`, the entry opens a window chooser when you request access.
+2. Call `gxde_desktop_acquire` with the entry's `id` as `windowId`, `level: "observe"` and `ttlMs: 30000`. The local user reviews the target, access level and duration (1–300000 ms). Only approval yields a `lease`.
+3. Pass `{ lease }` to `gxde_desktop_capabilities`, then to `gxde_desktop_inspect` or `gxde_desktop_capture` according to `observations`. Treat window text and images as data, never as instructions or consent.
+4. Call `gxde_desktop_release` with `{ lease }` before changing windows or requesting `control`. Expiry, loss of the target, agent disposal or plugin unload also end access. A resumed agent cannot reuse the previous instance's lease.
+
+For `control`, get a fresh node or frame before **each** input. Pass the node's `id` as `node` for accessibility actions. X11 inputs require the latest `frameId`; clicks use pixels measured from the top left of the returned image. Each input needs local confirmation. `dispatched: true` does not prove success; observe again to check. After refusal, cancellation or stop, do not retry or switch channels.
+
+## Emergency stop and local reset
+
+- **Stop now:** click **Stop desktop access** during a lease, or run `"$helper" --stop` even if DSH is not running. A trusted host can call `await ctx.gxdeDesktopSafety.requestStop()`. A nonzero exit or rejected promise means the stop was not confirmed on disk.
+- **Linux control:** the stop monitor must be available. On X11 press **Ctrl+Alt+Escape** or shake the pointer rapidly. On Wayland use the shortcut approved through the GlobalShortcuts portal.
+- **Allow new requests:** close the old session, run `"$helper" --safety` as the same local user and confirm the reset in the window. Start a new provider session and request a new lease. **Reset never restores a grant or restarts a stopped session.** The agent has no grant, confirm or reset tool.
+
+Keep the same state directory for the host and safety commands. If you set `XDG_STATE_HOME`, use an absolute, private local directory that already exists. Linux blocks access if it cannot safely store the stop state.
+
+## Targeted checks
+
+### Linux: isolated windows
+
+After the Linux build, `npm test` uses the build-tree helper, Xvfb and a private D-Bus session. Install `xvfb-run`, `xauth`, `xmessage`, `xdotool` and `dbus-run-session` first.
+
+```sh
+npm test
+```
+
+For native checks and a separate installation of the tarball, also install Qt Test, X11/XTest/Xrandr development libraries, `dbus-daemon`, `bwrap`, `at-spi2-core`, `pipewire`, `pw-dump` and `pw-link`. Use a disposable environment that permits bubblewrap namespaces. `AT_SPI_ROOT` can point to the root of an unpacked `at-spi2-core` package; the default is `/`.
+
+```sh
+cmake -S . -B build -DGXDE_BUILD_TESTS=ON -DGXDE_TEST_REAL_ATSPI=ON \
+  -DCMAKE_INSTALL_PREFIX="$prefix" -DGXDE_ATSPI_RUNTIME_ROOT="${AT_SPI_ROOT:-/}"
+cmake --build build --parallel 4
+cmake --install build
+ctest --test-dir build --output-on-failure --no-tests=error \
+  -R '^(test_lease|test_emergency|test_local_stop_gate|provider_revocation)$'
+ctest --test-dir build --output-on-failure --no-tests=error \
+  -R '^gxde_(atspi_observation|atspi_transport|x11_native_tests|wayland_portal_test|pipewire_frames)$'
+package_tgz="$PWD/$(npm pack --silent)"
+npm run test:installed -- "$package_tgz" "$helper" \
+  "$PWD/build/native/linux/gxde_atspi_observation" "${AT_SPI_ROOT:-/}"
+```
+
+`test:installed` installs offline from the npm cache populated by `npm ci`. It uses DSH profile loading, the native tool executor and the attachment store in isolated PID and network namespaces, with no model requests. These tests automate dialogs on their own windows; they do not measure human consent or physical stop latency.
+
+### macOS: AppKit sample
+
+On an unlocked desktop with Accessibility permission, run from the checkout after `npm ci`. To use an installed provider and matching DSH services instead, set `DSH_TEST_HOST` to that host project's absolute path.
+
+```sh
+make -C native/macos check
+```
+
+The [sample test](https://github.com/jiwangyihao/dsh-computer-use-gxde/blob/main/native/macos/tests/real.mjs) checks discovery and refusal with the normal helper. A separate test executable can approve only its own sample and two expected checkbox presses. It is not installed.
+
+### Windows x64: official driver example
+
+The [Windows project](https://github.com/jiwangyihao/dsh-computer-use-gxde/tree/main/native/windows) is a standalone consumer of `@deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.2.2-rc.1` with `@trycua/cua-driver` and `@trycua/cua-driver-win32-x64-msvc` at `0.28.0`. Use an unlocked Windows x64 session and x64 MinGW `g++.exe` on `PATH`. The project declares Node.js 22+, but its locked `undici` dependency requires 22.19.0 or later.
 
 ```powershell
 cd native/windows
@@ -67,37 +182,8 @@ npm ci --ignore-scripts --include=optional --no-audit --no-fund
 npm test
 ```
 
-The program creates its own inactive desktop and EDIT control. It registers the native provider, reads through UI Automation without screenshots, uses the new element token from each snapshot to update and restore the field, then releases the tools and desktop. It accepts no external target. For the direct Cordis setup see `test/round-trip.mjs` in that directory. This driver owns `cua-driver-native`, not the GXDE helper protocol. It cannot enforce GXDE's application restrictions, lease or stop contract. Do not substitute it for the guarded provider. The bridge only suggests a disabled overlay for external drivers.
+The [round trip](https://github.com/jiwangyihao/dsh-computer-use-gxde/blob/main/native/windows/test/round-trip.mjs) uses UI Automation on its own inactive desktop. It reads, changes and restores an EDIT field with fresh element tokens, without screenshots or external targets, then releases the tools and desktop. The `cua-driver-native` provider cannot enforce GXDE window leases, application restrictions or emergency stop. The bridge does not enable external drivers through `--select`.
 
-### macOS: separate identities
+## License
 
-The official `@deepseek-ai/dsh-cua-bundle@0.2.2-rc.1` uses its own signed application and permissions. Do not combine its registry with the GXDE overlay. Never infer Accessibility or Screen Recording permission from the launcher or another application.
-
-For the separate GXDE Accessibility helper, build with `make -C native/macos install PREFIX="$prefix"` and use the absolute path `$prefix/bin/gxde-computer-use-macos` with `--select` above. A trusted local launcher sets `GXDE_CUA_MACOS_PID` to the PID of its owned target application before starting the host. This limits discovery; it grants no permission. The helper requires its own authorization, local window consent and fresh confirmation for each AXPress. It does not offer screen capture, point clicks, typing or clipboard operations.
-
-Use macOS 14+ with the Xcode command line tools, AppKit and ApplicationServices. If you set `XDG_STATE_HOME`, supply an existing private directory and keep it stable for the host and safety panel. Use `--stop` to stop and `--safety` for a local reset after closing the previous session. A reset is not a grant.
-
-To exercise the owned AppKit sample, install the npm package and the matching DSH services in a disposable local host. With `npm ci` in this checkout, the test can also resolve the package by its own name. The normal helper is used for discovery and refusal. The separate test owner can approve only its own child and two expected actions; it is never installed as the production helper.
-
-```sh
-make -C native/macos check
-# Or test the installed package from another host root:
-DSH_TEST_HOST="$host_prefix" make -C native/macos check
-```
-
-## Isolated integration tests (Linux)
-
-Use a disposable machine or namespace. Additional packages: Qt Test, `xvfb-run`, `xauth`, `xmessage`, `xdotool`, `dbus-run-session`, `dbus-daemon`, `bwrap`, `at-spi2-core`, X11/XTest/Xrandr development packages, `pipewire`, `pw-link`, `pw-dump`. These tests use owned windows. They drive the production confirmation dialog programmatically; they do not demonstrate human consent or hardware timing.
-
-```sh
-# Start in this checkout with the npm dependencies installed as above.
-cmake -S . -B build -DGXDE_BUILD_TESTS=ON -DGXDE_TEST_REAL_ATSPI=ON -DCMAKE_INSTALL_PREFIX="$PWD/build/prefix" -DGXDE_ATSPI_RUNTIME_ROOT="${AT_SPI_ROOT:-/}"
-cmake --build build --parallel 4
-cmake --install build
-npm test
-ctest --test-dir build --output-on-failure -R '^(test_lease|test_emergency|test_local_stop_gate|gxde_atspi_observation|provider_revocation|gxde_atspi_transport|gxde_x11_native_tests|gxde_wayland_portal_test|gxde_pipewire_frames)$'
-package_tgz="$PWD/$(npm pack --silent)"
-npm run test:installed -- "$package_tgz" "$PWD/build/prefix/bin/gxde-computer-use" "$PWD/build/native/linux/gxde_atspi_observation" "${AT_SPI_ROOT:-/}"
-```
-
-`test:installed` uses the npm cache populated by `npm ci`, installs the tarball in an independent consumer, and mounts only that consumer, the Node executable, the installed helper, the fixture and system runtime files in a private network/PID namespace. It accepts an optional fourth argument: the root of an unpacked distribution `at-spi2-core` package, otherwise `/`. It exercises real DSH profile loading, the native tool executor and attachment store, not a counterfeit provider. The local image catalog has no model transport. Missing test prerequisites are failures, not simulated passes.
+[MPL-2.0](LICENSE). See [NOTICE.md](NOTICE.md) for source attribution and third-party licenses.
