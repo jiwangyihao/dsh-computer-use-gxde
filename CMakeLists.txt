@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 project(gxde-computer-use VERSION 1.0.2 LANGUAGES CXX)
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    message(FATAL_ERROR "This CMake project builds the Linux helper. See native/ for other platform entry points.")
+    message(FATAL_ERROR "The GXDE helper is Linux-only. Use the official DSH provider on macOS or Windows.")
 endif()
 include(GNUInstallDirs)
 option(GXDE_BUILD_TESTS "Build isolated local desktop tests" OFF)
