@@ -5,7 +5,7 @@ project(gxde-computer-use VERSION "${package_version}" LANGUAGES CXX)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/package.json")
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    message(FATAL_ERROR "This CMake project builds the Linux helper. See native/ for other platform entry points.")
+    message(FATAL_ERROR "The GXDE helper is Linux-only. Use the official DSH provider on macOS or Windows.")
 endif()
 include(GNUInstallDirs)
 option(GXDE_BUILD_TESTS "Build isolated local desktop tests" OFF)

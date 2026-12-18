@@ -13,7 +13,7 @@ import Registry from '@deepseek-ai/dsh-computer-use'
 import Tools from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as plugin from '../index.mjs'
-import { detectBridge, discoverBridges, bridgeConfiguration } from '../bridge.mjs'
+import { detectBridge, discoverBridges, bridgeConfiguration, selectBridge } from '../bridge.mjs'
 import { NativeSession } from '../safety.mjs'
 import { framePoint, captureForAgent } from '../image.mjs'
 
@@ -98,73 +98,124 @@ test('missing native helper never reports an active lease', async () => {
   const session=new NativeSession(); assert.equal(session.safety.snapshot().state,'unavailable')
   await assert.rejects(session.call('list',{}),/unavailable/)
 })
-test('ecosystem detection reads pinned metadata, does not execute bootstraps or imply permission', t => {
-  const root=mkdtempSync(join(tmpdir(),'desktop-bridge-'));t.after(()=>rmSync(root,{recursive:true,force:true}))
-  const from=pathToFileURL(join(root,'host.cjs'))
-  for (const [platform,arch,name,version] of [['win32','x64','dsh-computer-use-windows','0.2.1'],['darwin','arm64','dsh-codex-computer-use','0.1.0-experimental.5']]) {
-    const req={from,platform,arch};assert.equal(detectBridge(req).state,'notInstalled')
-    const dir=join(root,'node_modules',name);mkdirSync(dir,{recursive:true});const file=join(dir,'package.json')
-    writeFileSync(file,JSON.stringify({name,version:'9.0.0'}));assert.equal(detectBridge(req).state,'versionMismatch')
-    writeFileSync(file,JSON.stringify({name,version}))
-    assert.equal(detectBridge(req).state,'invalidInstallation')
-    writeFileSync(join(dir,'index.js'), 'throw Error("Discovery must not import the driver")')
-    const d=detectBridge(req);assert.equal(d.state,'installedUnverified')
-    for (const apps of [[], ['*'], ['.exe'], ['  ']]) assert.throws(()=>bridgeConfiguration(d,apps))
-    const [{ insert: [row] }] = bridgeConfiguration(d,['Editor'])
-    assert.equal(row.disabled,true)
-    const config=row.config
-    assert.deepEqual(config.allowedApps,['Editor']); if(platform==='darwin'){assert.equal(config.permissionMode,'prompt');assert.equal(config.autoSetup,false)}
-    else assert.equal(config.requireApprovalForTyping,true)
+
+const registry = '@deepseek-ai/dsh-computer-use', version = '0.2.2-rc.1'
+const gxde = 'gxde-dsh-computer-use'
+const official = [
+  ['darwin', '@deepseek-ai/dsh-experimental-cua-macos', 'dsh-cua', 'dsh-codex-computer-use', '0.1.0-experimental.5'],
+  ['win32', '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native', 'cua-driver-native', 'dsh-computer-use-windows', '0.2.1'],
+]
+
+test('non-Linux hosts cannot activate GXDE, even with an installed helper', async () => {
+  const original = Object.getOwnPropertyDescriptor(process, 'platform')
+  const ctx = new Context()
+  await ctx.plugin(Registry)
+  try {
+    for (const [platform, name] of official) {
+      Object.defineProperty(process, 'platform', { value:platform })
+      const provider = await import('../index.mjs?' + platform)
+      await assert.rejects(provider.apply(ctx, {helperPath:helper}), /only available on Linux/)
+      assert.equal(ctx.computerUse.providerName, undefined)
+      for (const choice of [gxde, name]) assert.throws(() => selectBridge(choice, {helperPath:helper}), /Only the Linux provider/)
+    }
+  } finally {
+    Object.defineProperty(process, 'platform', original)
+    await ctx.fiber.dispose()
   }
-  assert.equal(detectBridge({platform:'linux',arch:'x64',from}).state,'notInstalled')
 })
 
-test('official providers win over community packages but cannot grant an app list or replace a private registry', t => {
-  const root = mkdtempSync(join(tmpdir(), 'desktop-ecosystem-'))
+// Metadata fixtures only. Discovery must not import a plugin or open a native library.
+function desktopHost(t) {
+  const root = mkdtempSync(join(tmpdir(), 'desktop-bridge-'))
   t.after(() => rmSync(root, { recursive:true, force:true }))
   const from = pathToFileURL(join(root, 'host.cjs'))
-  const registry = '@deepseek-ai/dsh-computer-use', version = '0.2.2-rc.1'
-  function install(name, version, base = root) {
+  function install(name, metadata = {}, base = root) {
     const dir = join(base, 'node_modules', name)
     mkdirSync(dir, { recursive:true })
-    writeFileSync(join(dir,'package.json'), JSON.stringify({ name, version, peerDependencies:{ [registry]:version } }))
-    writeFileSync(join(dir,'index.js'), 'throw Error("Discovery must not import the driver")')
-    if (name === registry) writeFileSync(join(dir,'brand.js'), 'throw Error("Discovery must not import brands")')
+    writeFileSync(join(dir,'package.json'), JSON.stringify({ name, version, ...metadata }))
+    writeFileSync(join(dir,'index.js'), 'throw Error("Discovery imported a driver")')
+    if (name === registry) writeFileSync(join(dir,'brand.js'), 'throw Error("Discovery imported a brand")')
     return dir
   }
   mkdirSync(join(root,'node_modules','@deepseek-ai'), {recursive:true})
   const resolve = createRequire(import.meta.url).resolve
-  for (const name of [registry,'@deepseek-ai/cordis'])
+  for (const name of [registry, '@deepseek-ai/cordis', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-agent', gxde])
     symlinkSync(dirname(resolve(name + '/package.json')), join(root,'node_modules',name),'dir')
-  for (const [platform, name, community, fallback] of [
-    ['darwin', '@deepseek-ai/dsh-experimental-cua-macos', 'dsh-codex-computer-use', '0.1.0-experimental.5'],
-    ['win32', '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native', 'dsh-computer-use-windows', '0.2.1'],
-  ]) {
-    install(community, fallback)
-    const detect = arch => detectBridge({ platform, arch, from })
-    install(name, '0.3.0-rc.1')
-    assert.equal(detect('x64').state, 'versionMismatch')
-    install(name, version)
-    for (const arch of ['x64','arm64']) {
-      const selected = detect(arch)
-      assert.equal(selected.name, name)
-      assert.equal(selected.gxdeWindowLease, false)
-      assert.deepEqual(discoverBridges({platform,arch,from}).filter(row => row.state === 'installedUnverified').map(row => row.name),
-        (platform === 'darwin' ? arch === 'arm64' : arch === 'x64') ? [name,community] : [name])
-      assert.throws(() => bridgeConfiguration(selected, ['Editor']), /cannot enforce/)
-      const [{ insert: [slot, driver] }] = bridgeConfiguration(selected)
-      assert.equal(slot.name, registry)
-      assert.equal(driver.name, name)
-      assert.equal(driver.disabled, true)
-      if (platform === 'darwin') assert.equal(driver.config.agentPreset, 'ptc')
+  return { from, install }
+}
+
+for (const [platform, name, route, retired, oldVersion] of official) {
+  test(platform + ': missing, broken or conflicting official backend never selects an alternative', t => {
+    const {from, install} = desktopHost(t)
+    const request = {platform, arch:platform === 'darwin' ? 'arm64' : 'x64', from}
+    const detect = () => detectBridge(request)
+    install(retired, {version:oldVersion})
+    assert.deepEqual(discoverBridges(request).map(row => row.name), [name])
+    assert.equal(detect().state, 'notInstalled')
+    for (const alternative of [gxde,retired]) {
+      assert.throws(() => bridgeConfiguration({...detect(), name:alternative, state:'installedUnverified', installedVersion:oldVersion}), /Incompatible/)
     }
-    // Keep two installations distinct: Node caches resolved paths within an existing installation.
-    const separate = join(root, platform)
-    install(registry, version, separate)
-    install(registry, version, install(name, version, separate))
-    const duplicate = detectBridge({ platform, arch:'x64', from:pathToFileURL(join(separate,'host.cjs')) })
-    assert.equal(duplicate.state, 'incompatibleRegistry')
-    assert.throws(() => bridgeConfiguration(duplicate), /Incompatible/)
-    assert.equal(detect('ia32').state, 'unsupported')
-  }
-})
+    install(name, {version:'9.0.0'})
+    assert.equal(detect().state, 'versionMismatch')
+    const adapter = install(name, {peerDependencies:{[registry]:version}})
+    if (platform === 'darwin') install('@deepseek-ai/dsh-cua')
+    install(registry, {}, adapter)
+    assert.equal(detect().state, 'incompatibleRegistry')
+    assert.throws(() => bridgeConfiguration(detect()), /Incompatible/)
+    assert.equal(detectBridge({...request,arch:'ia32'}).state, 'unsupported')
+    assert.deepEqual(discoverBridges({...request,arch:'ia32'}), [])
+  })
+
+  test(platform + ': only the matching official runtime yields an opt-in patch, never a grant', t => {
+    const {from, install} = desktopHost(t)
+    const mac = platform === 'darwin'
+    const peerDependencies = { [registry]:version, '@deepseek-ai/dsh-tools':version, '@deepseek-ai/dsh-system-prompt':version }
+    if (mac) {
+      for (const id of ['agent','subprocess','user-questions']) peerDependencies['@deepseek-ai/dsh-' + id] = version
+      install('@deepseek-ai/dsh-subprocess')
+      install('@deepseek-ai/dsh-user-questions')
+    }
+    const runtime = mac ? '@deepseek-ai/dsh-cua' : '@deepseek-ai/dsh-mcp-client'
+    const driver = '@trycua/cua-driver', sdk = '0.28.0'
+    const dependencies = mac ? { [runtime]:version } : { [runtime]:version, [driver]:sdk }
+    const adapter = install(name, { peerDependencies, dependencies })
+    const detect = arch => detectBridge({ platform, arch, from })
+    assert.equal(detect('x64').state, 'invalidInstallation')
+    install(runtime)
+    if (!mac) {
+      const dir = install(driver, { version:sdk, exports:{'.':{import:'./dist/index.js'}}, optionalDependencies:{
+        [driver + '-win32-x64-msvc']:sdk, [driver + '-win32-arm64-msvc']:sdk,
+      } })
+      mkdirSync(join(dir,'dist'))
+      writeFileSync(join(dir,'dist/index.js'), 'throw Error("Discovery imported the SDK")')
+    }
+    for (const arch of ['x64','arm64']) {
+      assert.equal(detect(arch).state, 'invalidInstallation')
+      assert.throws(() => bridgeConfiguration(detect(arch)), /Incompatible/)
+      if (mac) {
+        const bin = join(adapter, 'native/bin/darwin-' + arch), bundle = 'a'.repeat(64)
+        const dir = join(bin, bundle, 'DSH Computer Use.app/Contents/MacOS')
+        mkdirSync(dir, {recursive:true})
+        writeFileSync(join(bin, 'current.json'), JSON.stringify({bundle}))
+        assert.equal(detect(arch).state, 'invalidInstallation')
+        writeFileSync(join(dir, 'dsh-cua-native'), 'exit 1', {mode:0o755})
+      } else {
+        const dir = install(driver + '-win32-' + arch + '-msvc', { version:sdk, os:['win32'], cpu:[arch] })
+        writeFileSync(join(dir,'cua_driver_sdk.dll'), 'metadata only')
+        assert.equal(detect(arch).state, 'invalidInstallation')
+        writeFileSync(join(dir,'cua_driver_node_runtime.node'), 'metadata only')
+      }
+      const selected = detect(arch)
+      assert.equal(selected.state, 'installedUnverified')
+      assert.equal(selected.route, route)
+      assert.equal(selected.enabled, false)
+      assert.equal(selected.gxdeWindowLease, false)
+      for (const apps of [[], ['*'], ['Editor']]) assert.throws(() => bridgeConfiguration(selected, apps), /cannot enforce/)
+      const [{ insert: [slot, provider] }] = bridgeConfiguration(selected)
+      assert.equal(slot.name, registry)
+      assert.equal(provider.name, name)
+      assert.equal(provider.disabled, true)
+      assert.deepEqual(provider.config, mac ? {agentPreset:'ptc'} : {})
+    }
+  })
+}

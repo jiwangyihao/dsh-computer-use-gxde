@@ -1,13 +1,9 @@
 - insert:
     - id: computer-use
       name: '@deepseek-ai/dsh-computer-use'
+      disabled: !!js process.platform !== 'linux'
     - id: gxde-computer-use-linux
       name: gxde-dsh-computer-use
       disabled: !!js process.platform !== 'linux'
       config:
         helperPath: /usr/bin/gxde-computer-use
-    - id: gxde-computer-use-macos
-      name: gxde-dsh-computer-use
-      disabled: !!js process.platform !== 'darwin'
-      config:
-        helperPath: /usr/local/bin/gxde-computer-use-macos
